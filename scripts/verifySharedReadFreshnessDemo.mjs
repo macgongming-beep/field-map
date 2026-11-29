@@ -32,6 +32,8 @@ await context.route('**/*', async route => {
   if (url.origin === base.origin) return route.continue()
   assert.equal(url.origin, origin, 'Non-demo traffic is forbidden')
   const table = url.pathname.split('/').at(-1)
+  // The lifecycle test needs initial loading, not maintenance writes to unrelated demo sessions.
+  if (table === 'auto_close_stale_sessions') return route.fulfill({ json: null })
   if (request.method() === 'GET') {
     reads.push(table)
     const pending = hold?.table === table ? hold : null
@@ -49,23 +51,27 @@ await context.route('**/*', async route => {
 })
 await page.addInitScript(actor => {
   localStorage.setItem('auth_token', actor.token)
-  localStorage.setItem('current_visitor', actor.name)
+  localStorage.setItem('currentVisitor', actor.name)
   sessionStorage.setItem('freshness_actor', JSON.stringify(actor))
 }, actor)
 const read = slices => page.evaluate(slices => window.freshnessStore.refetchSlices(slices), slices)
-const beginOld = async (table, slices) => {
+const holdNext = async (table, start) => {
   let captured, release
   const capturedPromise = new Promise(resolve => { captured = resolve })
   const releasePromise = new Promise(resolve => { release = resolve })
   hold = { table, captured, releasePromise }
-  await page.evaluate(slices => {
-    window.oldRead = window.freshnessStore.refetchSlices(slices, { triggeredBy: 'foreground' })
-      .then(() => 'applied', error => error.name)
-  }, slices)
+  await start()
   let timeout
   try {
     await Promise.race([capturedPromise, new Promise((_, reject) => { timeout = setTimeout(() => reject(Error('Old read was not captured')), 15000) })])
   } finally { clearTimeout(timeout) }
+  return release
+}
+const beginOld = async (table, slices) => {
+  const release = await holdNext(table, () => page.evaluate(slices => {
+    window.oldRead = window.freshnessStore.refetchSlices(slices, { triggeredBy: 'foreground' })
+      .then(() => 'applied', error => error.name)
+  }, slices))
   return async () => { release(); assert.equal(await page.evaluate(() => window.oldRead), 'SupersededReadError') }
 }
 const users = unwrap(await db.from('app_users').select('name,role').eq('role', 'user').limit(1))
@@ -181,6 +187,54 @@ try {
     assert.ok(!snapshot.cardAssignments.some(a => a.userName === actor.name))
     assert.ok(snapshot.applicants.includes(other))
     result.cases.push('shared-team-cancel-other-team-preserved')
+  }
+  {
+    const release = await holdNext('cards', () => page.evaluate(({ card, leader }) => {
+      window.bulkFinished = 0
+      window.firstSave = window.freshnessStore.setCardLeaders(card, [leader], { silentSuccess: true })
+        .then(() => { window.bulkFinished++; return 'saved' }, e => e.name)
+    }, { card: fixtures.cards[0], leader: actor.name }))
+    await page.evaluate(({ card, leader }) => {
+      window.secondSave = window.freshnessStore.setCardLeaders(card, [leader], { silentSuccess: true })
+        .then(() => { window.bulkFinished++; return 'saved' }, e => e.name)
+    }, { card: fixtures.cards[1], leader: actor.name })
+    for (let i = 0; ; i++) {
+      const rows = unwrap(await db.from('card_leader_assignments').select('card_id').in('card_id', fixtures.cards.slice(0, 2)).eq('user_name', actor.name))
+      if (rows.length === 2) break
+      assert.ok(i < 30, 'Bulk writes did not commit')
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    assert.equal(await page.evaluate(() => window.bulkFinished), 0)
+    release()
+    assert.deepEqual(await page.evaluate(() => Promise.all([window.firstSave, window.secondSave])), ['saved', 'saved'])
+    assert.equal(await page.evaluate(() => window.bulkFinished), 2)
+    result.cases.push('bulk-card-writes-both-complete-after-latest-read')
+  }
+  {
+    const name = `${tag}-place`
+    const release = await holdNext('informal_assets', () => page.evaluate(({ name, actor }) => {
+      window.placeSave = window.freshnessStore.createInformalPlace({ name, createdBy: actor, lat: 37, lng: 127 })
+        .then(ok => ok, e => e.name)
+    }, { name, actor: actor.name }))
+    const created = unwrap(await db.from('informal_assets').select('id').eq('name', name).single())
+    fixtures.assets.push(created.id)
+    unwrap(await db.from('buildings').delete().eq('id', fixtures.buildings[2]).eq('name', tag))
+    await page.evaluate(id => window.freshnessStore.applyPlaceDeletionSignal({ id: 1, targetType: 'building', buildingId: id,
+      unitId: null, unitIds: [], returnVisitIds: [] }), fixtures.buildings[2])
+    release()
+    assert.equal(await page.evaluate(() => window.placeSave), true)
+    assert.equal(await page.evaluate(id => window.freshnessStore.informalAssets.some(a => a.id === id), created.id), true)
+    assert.equal(unwrap(await db.from('informal_assets').select('id').eq('name', name)).length, 1)
+    result.cases.push('informal-create-completes-after-unrelated-delete')
+  }
+  {
+    const release = await holdNext('event_restaurant_assignments', () => page.goto(`${base.origin}/scripts/rehearsal/sharedReadFreshness.html?auto=1`))
+    await page.evaluate(() => { localStorage.removeItem('auth_token'); window.disposeFreshness() })
+    const counts = [reads.length, writes.length]
+    release()
+    await new Promise(resolve => setTimeout(resolve, 3500))
+    assert.deepEqual([reads.length, writes.length], counts, 'Logged-out store issued additional requests')
+    result.cases.push('initial-load-disposal-no-post-logout-requests')
   }
   assert.deepEqual(pageErrors, [])
   result.getRequests = reads.length; result.postOrWriteRequests = writes.length

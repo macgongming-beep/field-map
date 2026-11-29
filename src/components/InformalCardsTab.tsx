@@ -1558,17 +1558,23 @@ export function InformalCardsTab({
                 onClick={async () => {
                   if (!onCreatePlace || placeDraft.lat == null || placeDraft.lng == null) return
                   setSavingPlace(true)
-                  const ok = await onCreatePlace({
-                    name: placeDraft.name,
-                    kind: placeDraft.kind,
-                    createdBy: currentVisitor,
-                    groupId: placeDraft.groupId,
-                    lat: placeDraft.lat,
-                    lng: placeDraft.lng,
-                    memo: placeDraft.memo,
-                  })
-                  setSavingPlace(false)
-                  if (ok) setPlaceDraft(null)
+                  try {
+                    const ok = await onCreatePlace({
+                      name: placeDraft.name,
+                      kind: placeDraft.kind,
+                      createdBy: currentVisitor,
+                      groupId: placeDraft.groupId,
+                      lat: placeDraft.lat,
+                      lng: placeDraft.lng,
+                      memo: placeDraft.memo,
+                    })
+                    if (ok) setPlaceDraft(null)
+                  } catch (error) {
+                    console.error('[informal place] save refresh failed', error)
+                    showToast(msg('처리 결과를 확인하지 못했습니다. 새로고침 후 확인해 주세요.'), 'error')
+                  } finally {
+                    setSavingPlace(false)
+                  }
                 }}
                 type="button"
               >

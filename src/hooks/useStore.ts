@@ -16,6 +16,7 @@ import { createHistoryCoverage, historyScope, scopedHistoryRecoveryEnabled } fro
 import { createVisitSignalQueue, visitSignalDedupEnabled } from './visitSignalQueue'
 import { readSnapshotParts, SupersededReadError } from './supersededRead'
 import { sharedReadFreshnessEnabled } from './sharedReadFreshness'
+import { createSharedMutationRefresh } from './sharedMutationRefresh'
 import { createTerritoryCheckpoint } from './territoryRealtimeContext'
 import { recoverTerritoryBuildings } from './recoverTerritoryBuildings'
 import { recoverRecipientBuildings, readRecipientBoundaries } from './recipientRecovery'
@@ -196,12 +197,22 @@ async function fetchAllPages<T>(
 export function useStore(enabled: boolean = true, role: Role = 'user', recipientUser?: string, requestedCalendarScope?: string, sessionUserName?: string, requestedBuildingDemand?: BuildingDemand) {
   const sharedReadFreshness = sharedReadFreshnessEnabled()
   const sharedReadVersions = useRef({ cards: 0, sessions: 0, resources: 0 }).current
-  useEffect(() => () => {
-    if (!sharedReadFreshness) return
-    ++sharedReadVersions.cards
-    ++sharedReadVersions.sessions
-    ++sharedReadVersions.resources
-  }, [sharedReadFreshness, sharedReadVersions, enabled, role, recipientUser, sessionUserName])
+  // Old callbacks retain their old owner even after another account enables the store.
+  const sharedReadOwner = useMemo(() => ({
+    identity: [enabled, role, recipientUser, sessionUserName],
+    active: true, generation: 0, refresh: createSharedMutationRefresh(),
+  }), [enabled, role, recipientUser, sessionUserName])
+  useEffect(() => {
+    sharedReadOwner.active = true
+    return () => {
+      sharedReadOwner.active = false
+      ++sharedReadOwner.generation
+      if (!sharedReadFreshness) return
+      ++sharedReadVersions.cards
+      ++sharedReadVersions.sessions
+      ++sharedReadVersions.resources
+    }
+  }, [sharedReadFreshness, sharedReadVersions, sharedReadOwner])
   const calendarScopeFeature = calendarWindowEnabled() && requestedCalendarScope !== undefined
   const calendarScope = calendarScopeFeature ? requestedCalendarScope : 'full'
   const calendarScopeRef = useRef(calendarScope)
@@ -397,6 +408,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
 
   // 각 slice를 독립적으로 fetch. 페이로드 크기 누적 반환.
   const fetchSlice = useCallback(async (slice: Slice, recovery = false, historiesRecovered = false, strictGroups = false, buildingsReady?: Promise<unknown>): Promise<number> => {
+    if (sharedReadFreshness && !sharedReadOwner.active) throw new SupersededReadError('Store read disposed')
     let approxBytes = 0
     // ⚠ 운영에서는 측정하지 않는다 — 숫자 하나 얻으려고 440KB 를 통째로
     //   문자열로 바꾸는 비용이 구형 기기에서 그대로 체감된다
@@ -910,7 +922,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
         return approxBytes
       }
     }
-  }, [recipientReader, recipientUser, role, calendarScopeFeature, sessionUserName, scopedHistories, publishCalendarEvents, historyRecovery, historyCoverage, queuedVisitRefresh, demandBuildings, sharedReadFreshness, sharedReadVersions])
+  }, [recipientReader, recipientUser, role, calendarScopeFeature, sessionUserName, scopedHistories, publishCalendarEvents, historyRecovery, historyCoverage, queuedVisitRefresh, demandBuildings, sharedReadFreshness, sharedReadVersions, sharedReadOwner])
 
   // 공개 API: 특정 slice만 fetch. 측정 자동 기록.
   // Slice 의존성: cards transform이 buildings 의존 → buildings 먼저 완료해야 함.
@@ -1193,6 +1205,9 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
 
   // 기존 fetchAll: 모든 slice + auto_close 부수효과 유지 (100% 후방호환)
   const fetchAll = useCallback(async (recovery = false) => {
+    const generation = sharedReadOwner.generation
+    const isCurrent = () => !sharedReadFreshness || (sharedReadOwner.active && generation === sharedReadOwner.generation)
+    if (!isCurrent()) throw new SupersededReadError('Initial read disposed')
     const fetchSession = recipientSnapshotSession.current
     // 자동 종료 함수 호출 (5분 디바운스, 백그라운드 fire-and-forget)
     if (Date.now() - lastAutoCloseAtRef.current > 5 * 60 * 1000) {
@@ -1209,21 +1224,24 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
       const deadline = Date.now() + 45_000
       let retry = false
       while (true) {
+        if (!isCurrent()) throw new SupersededReadError('Initial read disposed')
         try {
           await withLoadDeadline(fetchSlices(ALL_SLICES, {
             triggeredBy: retry ? 'initial:calendar-scope-retry' : recovery ? 'foreground' : 'fetchAll',
           }), Math.max(1, deadline - Date.now()), recovery ? 'foreground' : 'initial-load')
+          if (!isCurrent()) throw new SupersededReadError('Initial read disposed')
           break
         } catch (failure) {
           // Several route changes may supersede initial reads. Finish a complete
           // replacement within one shared deadline, without swallowing real errors.
-          if ((!calendarScopeFeature && !sharedReadFreshness) || loadedOnceRef.current || !(failure instanceof SupersededReadError) || Date.now() >= deadline) throw failure
+          if (!isCurrent() || (!calendarScopeFeature && !sharedReadFreshness) || loadedOnceRef.current || !(failure instanceof SupersededReadError) || Date.now() >= deadline) throw failure
           retry = true
         }
       }
       loadedOnceRef.current = true
       if (recipientReader && fetchSession === recipientSnapshotSession.current) setRecipientTerritoryLoaded(true)
     } catch (error) {
+      if (!isCurrent()) throw error
       // Only a complete existing snapshot makes cancellation safe to leave on screen.
       if (error instanceof SupersededReadError && loadedOnceRef.current) throw error
       console.error('[fetchAll] failed:', error)
@@ -1233,7 +1251,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
       else setError(message)
       throw error
     } finally {
-      setLoading(false)
+      if (isCurrent()) setLoading(false)
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchSlices])
@@ -1261,13 +1279,17 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
     }
     fetchStartedRef.current = true
     setLoading(true)
+    const generation = sharedReadOwner.generation
+    const isCurrent = () => !sharedReadFreshness || (sharedReadOwner.active && generation === sharedReadOwner.generation)
     fetchAll().then(async () => {
+      if (!isCurrent()) return
       // "미배정 건물" 카드가 없으면 자동 생성
       const { data: existing } = await supabase
         .from('cards')
         .select('id')
         .eq('name', '미배정 건물')
         .limit(1)
+      if (!isCurrent()) return
       const firstRegion = getRegionNames()[0]
       if (existing?.length === 0 && firstRegion) {
         await supabase.from('cards').insert({
@@ -1277,12 +1299,12 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
           type: '전체',
           status: '미배정',
         })
-        await fetchAll()
+        if (isCurrent()) await fetchAll()
       }
     }).catch((error: unknown) => {
-      console.error('[initial load] failed:', error)
+      if (isCurrent()) console.error('[initial load] failed:', error)
     })
-  }, [fetchAll, enabled, territoryCheckpoint, historyRecovery, historyCoverage, queuedVisitRefresh])
+  }, [fetchAll, enabled, territoryCheckpoint, historyRecovery, historyCoverage, queuedVisitRefresh, sharedReadFreshness, sharedReadOwner])
 
   // PWA 백그라운드 → 포어그라운드 복귀 시 자동 갱신
   // (브라우저 새로고침이 없는 PWA에서 최신 데이터 확보)
@@ -1312,9 +1334,18 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
   // 도메인별로 적절한 slice만 refetch하는 함수를 만들어서 주입.
   // 결과: mutation 파일 손대지 않고 부분 refetch 적용.
   // Phase 5 hotfix: territory 분할에 따라 mutation별로 정밀 매핑
+  const refreshSharedMutation = useCallback((slice: 'cards' | 'resources' | 'serviceSessions') => {
+    const read = () => fetchSlices([slice], { triggeredBy: `mutation:${slice}` })
+    if (!sharedReadFreshness) return read()
+    const key = slice === 'serviceSessions' ? 'sessions' : slice
+    const generation = sharedReadOwner.generation
+    return sharedReadOwner.refresh(key, read,
+      () => sharedReadOwner.active && generation === sharedReadOwner.generation,
+      () => { ++sharedReadVersions[key] })
+  }, [fetchSlices, sharedReadFreshness, sharedReadOwner, sharedReadVersions])
   const refetchServiceSessions = useCallback(
-    () => fetchSlices(['serviceSessions'], { triggeredBy: 'mutation:serviceSessions' }),
-    [fetchSlices],
+    () => refreshSharedMutation('serviceSessions'),
+    [refreshSharedMutation],
   )
 
   // ── 건물 데이터를 서버 재조회 없이 화면에 반영 ────────────────
@@ -1588,8 +1619,8 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
   }, [applyBuildingsChange])
   const refetchCards = useCallback(
     // 카드 추가·수정·인도자 배정 — buildings 안 건드림 (가벼움)
-    () => fetchSlices(['cards'], { triggeredBy: 'mutation:cards' }),
-    [fetchSlices],
+    () => refreshSharedMutation('cards'),
+    [refreshSharedMutation],
   )
   const refetchBuildings = useCallback(
     // 건물 추가·수정·삭제, 호수 추가·삭제 — units 변동 가능
@@ -1761,8 +1792,8 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
     [fetchSlices],
   )
   const refetchResources = useCallback(
-    () => fetchSlices(['resources'], { triggeredBy: 'mutation:resources' }),
-    [fetchSlices],
+    () => refreshSharedMutation('resources'),
+    [refreshSharedMutation],
   )
   const refreshRestaurantBuildings = useCallback(async (buildingIds: number[]) => {
     try {

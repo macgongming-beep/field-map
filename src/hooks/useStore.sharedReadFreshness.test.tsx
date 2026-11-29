@@ -211,3 +211,63 @@ test.each([['true', 'false'], ['false', undefined]] as const)('explicit opt-out 
   await act(async () => { old.resolve({ data: [card(['A'])], error: null }); await pending })
   expect(result.current.cards[0].assignedUsers).toEqual(['A'])
 })
+
+test('bulk card writes wait for one fresh batch without publishing the superseded snapshot', async () => {
+  const { result } = renderHook(() => useStore(false, 'admin'))
+  const old = deferred<Response>(), latest = deferred<Response>()
+  enqueue('cards', old.promise)
+  enqueue('cards', latest.promise)
+  let first!: Promise<void>, second!: Promise<void>
+  let completed = 0
+  act(() => { first = result.current.setCardLeaders(1, ['Leader'], { silentSuccess: true }).then(() => { completed++ }) })
+  await waitFor(() => expect(db.reads.filter(t => t === 'cards')).toHaveLength(1))
+  act(() => { second = result.current.setCardLeaders(2, ['Leader'], { silentSuccess: true }).then(() => { completed++ }) })
+  await waitFor(() => expect(db.writes.filter(t => t === 'card_leader_assignments')).toHaveLength(4))
+  await act(async () => { old.resolve({ data: [card(['Old'])], error: null }) })
+  await waitFor(() => expect(db.reads.filter(t => t === 'cards')).toHaveLength(2))
+  expect(completed).toBe(0)
+  expect(result.current.cards).toEqual([])
+  await act(async () => { latest.resolve({ data: [card(['Latest'])], error: null }); await Promise.all([first, second]) })
+  expect(completed).toBe(2)
+  expect(result.current.cards[0].assignedUsers).toEqual(['Latest'])
+  expect(db.writes.filter(t => t === 'cards')).toHaveLength(2)
+})
+
+test('unrelated deletion retries only the read after committed informal creation', async () => {
+  const { result } = renderHook(() => useStore(false, 'admin'))
+  const old = deferred<Response>()
+  enqueue('informal_assets', old.promise)
+  enqueue('informal_assets', { data: [{ id: 1, name: 'Place' }], error: null })
+  enqueue('event_restaurant_assignments', { data: [assignment(1, 'A'), assignment(2, 'B')], error: null })
+  enqueue('event_restaurant_assignments', { data: [assignment(2, 'B')], error: null })
+  let saved!: Promise<boolean>
+  act(() => { saved = result.current.createInformalPlace({ name: 'Place', createdBy: 'Admin', lat: 37, lng: 127 }) })
+  await waitFor(() => expect(db.reads).toContain('informal_assets'))
+  act(() => { result.current.applyPlaceDeletionSignal({ id: 1, targetType: 'building', buildingId: 21, unitId: null, unitIds: [], returnVisitIds: [] }) })
+  await act(async () => { old.resolve({ data: [{ id: 1, name: 'Old' }], error: null }); expect(await saved).toBe(true) })
+  expect(db.writes).toEqual(['informal_assets'])
+  expect(result.current.informalAssets[0].name).toBe('Place')
+  expect(result.current.eventRestaurantAssignments.map(a => a.userName)).toEqual(['B'])
+})
+
+test.each(['disable', 'unmount'])('initial read never retries after %s', async action => {
+  vi.stubEnv('VITE_CALENDAR_WINDOW_ENABLED', 'false')
+  const old = deferred<Response>()
+  enqueue('event_restaurant_assignments', old.promise)
+  const { rerender, unmount } = renderHook(({ enabled }) => useStore(enabled, 'admin'), { initialProps: { enabled: true } })
+  await waitFor(() => expect(db.reads).toContain('event_restaurant_assignments'))
+  if (action === 'disable') rerender({ enabled: false })
+  else unmount()
+  const before = [...db.reads]
+  await act(async () => { old.resolve({ data: [], error: null }); await new Promise(resolve => setTimeout(resolve, 20)) })
+  expect(db.reads).toEqual(before)
+  expect(db.writes).toEqual([])
+})
+
+test('an old mutation callback cannot read after account replacement', async () => {
+  const { result, rerender } = renderHook(({ name }) => useStore(false, 'admin', undefined, undefined, name), { initialProps: { name: 'A' } })
+  const oldSave = result.current.setCardLeaders
+  rerender({ name: 'B' })
+  await act(async () => { await expect(oldSave(1, ['Leader'])).rejects.toBeInstanceOf(SupersededReadError) })
+  expect(db.reads).toEqual([])
+})
