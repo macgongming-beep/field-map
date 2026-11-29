@@ -26,6 +26,7 @@ const context = await browser.newContext({ serviceWorkers: 'block', viewport: { 
 const page = await context.newPage()
 const reads = [], writes = [], pageErrors = []
 let hold = null
+let failedReadTable = null
 page.on('pageerror', error => pageErrors.push(error.message))
 await context.route('**/*', async route => {
   const request = route.request(), url = new URL(request.url())
@@ -36,6 +37,10 @@ await context.route('**/*', async route => {
   if (table === 'auto_close_stale_sessions') return route.fulfill({ json: null })
   if (request.method() === 'GET') {
     reads.push(table)
+    if (table === failedReadTable) {
+      await new Promise(resolve => setTimeout(resolve, 250))
+      return route.fulfill({ status: 503, json: { code: 'DEMO_READ_FAILURE', message: 'Controlled read failure' } })
+    }
     const pending = hold?.table === table ? hold : null
     if (pending) hold = null
     const response = await route.fetch()
@@ -226,6 +231,43 @@ try {
     assert.equal(await page.evaluate(id => window.freshnessStore.informalAssets.some(a => a.id === id), created.id), true)
     assert.equal(unwrap(await db.from('informal_assets').select('id').eq('name', name)).length, 1)
     result.cases.push('informal-create-completes-after-unrelated-delete')
+  }
+  if (process.env.READ_FAILURE_REHEARSAL === 'true') {
+    const snapshot = () => page.evaluate(() => {
+      const s = window.freshnessStore
+      return [s.informalAssets, s.eventInformalAssignments, s.eventRestaurantAssignments, s.informalGroups]
+    })
+    await read(['resources'])
+    for (const table of ['informal_assets', 'event_informal_assignments', 'event_restaurant_assignments', 'informal_groups']) {
+      const before = await snapshot()
+      failedReadTable = table
+      assert.equal(await page.evaluate(() => window.freshnessStore.refetchSlices(['resources']).then(() => 'unexpected-success', e => e.message)), 'Resource data load failed')
+      assert.deepEqual(await snapshot(), before)
+      failedReadTable = null
+      await read(['resources'])
+      result.cases.push(`failed-${table}-preserves-snapshot-and-retries`)
+    }
+    const name = `${tag}-failed-read`, before = await snapshot()
+    failedReadTable = 'event_restaurant_assignments'
+    const saveResult = await page.evaluate(({ name, actor }) => window.freshnessStore
+      .createInformalPlace({ name, createdBy: actor, lat: 37, lng: 127 }).then(() => 'unexpected-success', e => e.message), { name, actor: actor.name })
+    const createdRows = unwrap(await db.from('informal_assets').select('id').eq('name', name))
+    fixtures.assets.push(...createdRows.map(row => row.id))
+    assert.equal(saveResult, 'Resource data load failed')
+    assert.equal(createdRows.length, 1)
+    assert.deepEqual(await snapshot(), before)
+    failedReadTable = null
+    await read(['resources'])
+    assert.equal(await page.evaluate(id => window.freshnessStore.informalAssets.some(a => a.id === id), createdRows[0].id), true)
+    assert.equal(unwrap(await db.from('informal_assets').select('id').eq('name', name)).length, 1)
+    result.cases.push('committed-place-read-failure-preserves-data-and-retry-does-not-insert')
+    await read(['visits'])
+    const sessionsBefore = await page.evaluate(() => window.freshnessStore.serviceSessions)
+    failedReadTable = 'service_sessions'
+    assert.equal(await page.evaluate(() => window.freshnessStore.refetchSlices(['visits']).then(() => 'unexpected-success', e => e.message)), 'Service session data load failed')
+    assert.deepEqual(await page.evaluate(() => window.freshnessStore.serviceSessions), sessionsBefore)
+    failedReadTable = null
+    result.cases.push('failed-full-sessions-preserves-statistics-snapshot')
   }
   {
     const release = await holdNext('event_restaurant_assignments', () => page.goto(`${base.origin}/scripts/rehearsal/sharedReadFreshness.html?auto=1`))

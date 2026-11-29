@@ -196,8 +196,9 @@ test.each((['calendar', 'buildings'] as const).flatMap(slice =>
 )
 
 test.each(['event_card_assignments', 'event_card_assignment_cards'].flatMap(table =>
-  ['true', 'false'].map(demo => ({ table, demo }))))('incomplete calendar from $table forces broad recovery (demo=$demo)', async ({ table, demo }) => {
+  ['true', 'false'].map(demo => ({ table, demo }))))('legacy incomplete calendar from $table forces broad recovery (demo=$demo)', async ({ table, demo }) => {
   vi.stubEnv('VITE_DEMO_MODE', demo)
+  vi.stubEnv('VITE_SHARED_READ_FAILURE_GUARD_ENABLED', 'false')
   vi.stubEnv('VITE_CALENDAR_EVENT_REFRESH_ENABLED', demo === 'true' ? undefined : 'true')
   localStorage.setItem('auth_token', 'test')
   state.rpc.mockResolvedValue({ data: { ok: true }, error: null })

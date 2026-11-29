@@ -16,6 +16,7 @@ import { createHistoryCoverage, historyScope, scopedHistoryRecoveryEnabled } fro
 import { createVisitSignalQueue, visitSignalDedupEnabled } from './visitSignalQueue'
 import { readSnapshotParts, SupersededReadError } from './supersededRead'
 import { sharedReadFreshnessEnabled } from './sharedReadFreshness'
+import { sharedReadFailureGuardEnabled } from './sharedReadFailureGuard'
 import { createSharedMutationRefresh } from './sharedMutationRefresh'
 import { createTerritoryCheckpoint } from './territoryRealtimeContext'
 import { recoverTerritoryBuildings } from './recoverTerritoryBuildings'
@@ -196,6 +197,7 @@ async function fetchAllPages<T>(
  */
 export function useStore(enabled: boolean = true, role: Role = 'user', recipientUser?: string, requestedCalendarScope?: string, sessionUserName?: string, requestedBuildingDemand?: BuildingDemand) {
   const sharedReadFreshness = sharedReadFreshnessEnabled()
+  const sharedReadFailureGuard = sharedReadFailureGuardEnabled()
   const sharedReadVersions = useRef({ cards: 0, sessions: 0, resources: 0 }).current
   // Old callbacks retain their old owner even after another account enables the store.
   const sharedReadOwner = useMemo(() => ({
@@ -647,7 +649,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
             throw new Error('Visit data load failed', { cause: visitsRes.error })
           }
           // A post-save read failure must preserve the previous snapshot and surface.
-          if ((sessionsOnly || sessionScope) && sessionsRes.error) {
+          if ((sharedReadFailureGuard || sessionsOnly || sessionScope) && sessionsRes.error) {
             throw new Error('Service session data load failed', { cause: sessionsRes.error })
           }
 
@@ -735,7 +737,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
         if (eventsRes.error) {
           throw new Error('Calendar data load failed', { cause: eventsRes.error })
         }
-        if ((recipientReader || calendarScopeFeature) && (eventCardAssignmentsRes.error || eventAssignmentCardsRes.error)) {
+        if ((sharedReadFailureGuard || recipientReader || calendarScopeFeature) && (eventCardAssignmentsRes.error || eventAssignmentCardsRes.error)) {
           throw new Error('Recipient calendar assignments load failed', { cause: eventCardAssignmentsRes.error || eventAssignmentCardsRes.error })
         }
 
@@ -794,6 +796,9 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
         ])
 
         if (version !== null && version !== sharedReadVersions.resources) throw new SupersededReadError('Resource read superseded')
+        // Publish this related snapshot only after every required read succeeds.
+        const resourceError = informalAssetsRes.error || eventInformalRes.error || eventRestaurantRes.error || informalGroupsRes.error
+        if (sharedReadFailureGuard && resourceError) throw new Error('Resource data load failed', { cause: resourceError })
         measure(informalAssetsRes.data)
         measure(eventInformalRes.data)
         measure(eventRestaurantRes.data)
@@ -830,6 +835,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
         // The retired notice UI has no consumers; bell/maintenance alerts are separate.
         if ((import.meta.env.VITE_LEGACY_NOTICES_SKIP_ENABLED ?? import.meta.env.VITE_DEMO_MODE) === 'true') return 0
         const noticesRes = await supabase.from('notices').select('*').order('created_at', { ascending: false }).limit(50)
+        if (sharedReadFailureGuard && noticesRes.error) throw new Error('Notice data load failed', { cause: noticesRes.error })
         measure(noticesRes.data)
         setNotices(noticesRes.error ? [] : (noticesRes.data as RawNotice[]).map(toNotice))
         return approxBytes
@@ -896,6 +902,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
 
       case 'specialPeriods': {
         const periodsRes = await supabase.from('special_periods').select('*').order('start_date')
+        if (sharedReadFailureGuard && periodsRes.error) throw new Error('Special period data load failed', { cause: periodsRes.error })
         measure(periodsRes.data)
         setSpecialPeriods(periodsRes.error ? [] : (periodsRes.data as { id: number; label: string; start_date: string; end_date: string; color: string; has_invitation?: boolean }[]).map((r) => ({
           id: r.id, label: r.label, startDate: r.start_date, endDate: r.end_date, color: r.color, hasInvitation: r.has_invitation ?? false,
@@ -914,6 +921,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
 
       case 'system': {
         const settingsRes = await supabase.from('app_settings').select('*')
+        if (sharedReadFailureGuard && settingsRes.error) throw new Error('Settings data load failed', { cause: settingsRes.error })
         measure(settingsRes.data)
         const nextGlobalSettings = mergeDirectorySettings(globalSettingsRef.current,settingsRes.error ? {} : Object.fromEntries((settingsRes.data as { key: string; value: string }[]).map((r) => [r.key, r.value])))
         applyCongregationSettings(nextGlobalSettings)
@@ -922,7 +930,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
         return approxBytes
       }
     }
-  }, [recipientReader, recipientUser, role, calendarScopeFeature, sessionUserName, scopedHistories, publishCalendarEvents, historyRecovery, historyCoverage, queuedVisitRefresh, demandBuildings, sharedReadFreshness, sharedReadVersions, sharedReadOwner])
+  }, [recipientReader, recipientUser, role, calendarScopeFeature, sessionUserName, scopedHistories, publishCalendarEvents, historyRecovery, historyCoverage, queuedVisitRefresh, demandBuildings, sharedReadFreshness, sharedReadVersions, sharedReadOwner, sharedReadFailureGuard])
 
   // 공개 API: 특정 slice만 fetch. 측정 자동 기록.
   // Slice 의존성: cards transform이 buildings 의존 → buildings 먼저 완료해야 함.
