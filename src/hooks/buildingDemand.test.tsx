@@ -581,6 +581,25 @@ test('failed post-save full recovery rejects instead of reporting success', asyn
   expect(state.writes).toEqual(['units', 'visit_histories'])
 })
 
+test.each(['unmount', 'disable'] as const)('post-save recovery never starts another read after store %s', async lifecycle => {
+  const { result, unmount, rerender } = renderHook(({ enabled }) =>
+    useStore(enabled, 'leader', undefined, undefined, 'tester', 'map'), { initialProps: { enabled: true } })
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  state.reads = []; state.writes = []
+  state.changed.mockRejectedValueOnce(new Error('targeted offline'))
+  let finish!: (value: { data: RawBuilding[]; error: null }) => void
+  state.buildingResponse = new Promise(resolve => { finish = resolve })
+  let pending!: Promise<unknown>
+  act(() => { pending = result.current.updateUnitStatus(1, 10, '부재').catch(error => error) })
+  await waitFor(() => expect(state.buildingResponse).toBeNull())
+  if (lifecycle === 'unmount') unmount()
+  else rerender({ enabled: false })
+  await act(async () => { finish({ data: state.rows, error: null }); await pending })
+  expect(await pending).toMatchObject({ name: 'SupersededReadError', message: 'Visit recovery disposed' })
+  expect(buildingReads()).toHaveLength(1)
+  expect(state.writes).toEqual(['units', 'visit_histories'])
+})
+
 test('post-cancel recovery retries when history, not buildings, is superseded and never resurrects the cancelled visit', async () => {
   const { result } = renderHook(() => useStore(true, 'leader', undefined, undefined, 'tester', 'map'))
   await waitFor(() => expect(result.current.loading).toBe(false))

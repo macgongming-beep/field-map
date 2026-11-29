@@ -54,3 +54,22 @@ test('one 45 second deadline covers all attempts; a late failure cannot start an
   await vi.advanceTimersByTimeAsync(0)
   expect(read).toHaveBeenCalledTimes(2)
 })
+
+test('a retry starting after thirty seconds has only fifteen seconds left', async () => {
+  vi.useFakeTimers()
+  let supersede!: (error: Error) => void
+  const read = vi.fn().mockImplementationOnce(() => new Promise<void>((_, reject) => { supersede = reject }))
+    .mockImplementationOnce(() => new Promise<void>(() => {}))
+  let completed = false
+  const pending = retryVisitRecovery(read, () => true).catch(error => error)
+  void pending.then(() => { completed = true })
+  await vi.advanceTimersByTimeAsync(30_000)
+  supersede(new SupersededReadError('old'))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(read).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(14_999)
+  expect(completed).toBe(false)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(completed).toBe(true)
+  expect(await pending).toBeInstanceOf(LoadDeadlineError)
+})
