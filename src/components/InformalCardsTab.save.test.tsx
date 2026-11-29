@@ -4,6 +4,7 @@ import { InformalCardsTab } from './InformalCardsTab'
 
 const toast = vi.hoisted(() => vi.fn())
 vi.mock('../lib/toast', () => ({ showToast: toast }))
+vi.mock('../lib/imageCompress', () => ({ compressImage: async (file: File) => ({ file, finalSize: file.size, width: 1, height: 1 }) }))
 vi.mock('./MapCanvas', () => ({ MapCanvas: ({ onMapClick }: { onMapClick: (lat: number, lng: number) => void }) =>
   <button onClick={() => onMapClick(37, 127)}>Select point</button> }))
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.clearAllMocks(); sessionStorage.clear() })
@@ -31,4 +32,19 @@ test.each(['success', 'failure'])('place save releases the button after %s witho
     expect(toast).toHaveBeenCalledWith(expect.stringContaining('새로고침'), 'error')
   }
   expect(save).toHaveBeenCalledTimes(1)
+})
+
+test('photo queue releases controls and continues to the next file after an unexpected upload rejection', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const upload = vi.fn().mockRejectedValueOnce(Error('unconfirmed write')).mockResolvedValueOnce({ ok: true })
+  render(<InformalCardsTab role="admin" currentVisitor="Admin" informalAssets={[]} informalGroups={[]}
+    onUpload={upload} onDelete={async () => true} onCreateGroup={async () => null}
+    onRenameGroup={async () => true} onDeleteGroup={async () => true} onMoveAsset={async () => true} />)
+  const input = document.querySelector('input[type=file]') as HTMLInputElement
+  fireEvent.change(input, { target: { files: [new File(['a'], 'first.png', { type: 'image/png' }), new File(['b'], 'second.png', { type: 'image/png' })] } })
+  fireEvent.click(screen.getByRole('button', { name: '2개 업로드' }))
+  await waitFor(() => expect(upload).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(input.disabled).toBe(false))
+  expect(screen.queryByRole('button', { name: '진행 중...' })).toBeNull()
+  expect(screen.getByRole('button', { name: '완료 항목 비우기' })).not.toBeNull()
 })

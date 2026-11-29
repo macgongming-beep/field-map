@@ -5,16 +5,18 @@ import { sharedReadFailureGuardEnabled } from './sharedReadFailureGuard'
 import { SupersededReadError } from './supersededRead'
 
 type Response = { data: Record<string, unknown>[] | null; error: unknown }
-const db = vi.hoisted(() => ({ responses: new Map<string, Promise<Response>[]>(), writes: [] as string[], reads: [] as string[] }))
+const db = vi.hoisted(() => ({ responses: new Map<string, Promise<Response>[]>(), writes: [] as string[], reads: [] as string[], rpc: vi.fn(), upload: vi.fn() }))
 const toast = vi.hoisted(() => vi.fn())
 vi.mock('../lib/toast', () => ({ showToast: toast }))
 vi.mock('./territorySync', () => ({ fetchTerritoryClock: async () => null, fetchChangedBuildings: vi.fn(), fetchBuildingRecoveryIndex: vi.fn() }))
 vi.mock('../lib/supabase', () => ({ supabase: {
-  rpc: async () => ({ data: [], error: null }),
+  rpc: db.rpc,
+  storage: { from: () => ({ upload: db.upload, getPublicUrl: () => ({ data: { publicUrl: 'https://example.test/test.webp' } }) }) },
   from: (table: string) => {
     const chain: Record<string, unknown> = {}
     let writing = false, lookup = false
     for (const key of ['select', 'order', 'range', 'eq', 'in', 'is', 'gte', 'lte', 'neq']) chain[key] = () => chain
+    chain.single = () => chain
     chain.limit = () => { lookup = table === 'cards'; return chain }
     for (const key of ['insert', 'update', 'upsert', 'delete']) chain[key] = () => { writing = true; return chain }
     chain.then = (resolve: (r: Response) => unknown, reject: (e: unknown) => unknown) => {
@@ -40,6 +42,8 @@ const resources = {
 const seedResources = () => { for (const [table, rows] of Object.entries(resources)) enqueue(table, good(rows)) }
 const resourceSnapshot = (store: ReturnType<typeof useStore>) => [store.informalAssets, store.eventInformalAssignments, store.eventRestaurantAssignments, store.informalGroups]
 beforeEach(() => {
+  db.rpc.mockResolvedValue({ data: [], error: null })
+  db.upload.mockResolvedValue({ data: {}, error: null })
   vi.stubEnv('VITE_DEMO_MODE', 'false')
   vi.stubEnv('VITE_SHARED_READ_FAILURE_GUARD_ENABLED', 'true')
   vi.stubEnv('VITE_SHARED_READ_FRESHNESS_ENABLED', 'true')
@@ -50,7 +54,7 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
-afterEach(() => { cleanup(); db.responses.clear(); db.writes = []; db.reads = []; vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.clearAllMocks() })
+afterEach(() => { cleanup(); db.responses.clear(); db.writes = []; db.reads = []; vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.clearAllMocks(); localStorage.clear() })
 
 test.each([[undefined, undefined, false], [undefined, 'true', true], ['true', 'false', true], ['false', 'true', false]] as const)(
   'failure guard gate flag=%s demo=%s', (flag, demo, expected) => {
@@ -115,16 +119,87 @@ test('settings failure keeps values; successful deletion removes the setting', a
   expect(result.current.globalSettings.maintenance_message).toBeUndefined()
 })
 
-test('post-save read failure is not reported as successful or retried as another insert', async () => {
+test('committed place save keeps completion and retries only the failed read', async () => {
   const { result } = renderHook(() => useStore(false, 'admin'))
   seedResources()
   await act(async () => { await result.current.refetchSlices(['resources']) })
   const before = resourceSnapshot(result.current)
   enqueue('event_restaurant_assignments', bad)
-  await act(async () => { await expect(result.current.createInformalPlace({ name: 'New', lat: 37, lng: 127, createdBy: 'A' })).rejects.toThrow() })
+  await act(async () => { await expect(result.current.createInformalPlace({ name: 'New', lat: 37, lng: 127, createdBy: 'A' })).resolves.toBe(true) })
   expect(db.writes).toEqual(['informal_assets'])
   expect(resourceSnapshot(result.current)).toEqual(before)
-  expect(toast).not.toHaveBeenCalled()
+  expect(toast).toHaveBeenCalledWith(expect.stringContaining('변경은 저장됐지만'), 'error', expect.objectContaining({ onClick: expect.any(Function) }))
+  enqueue('informal_assets', good([...resources.informal_assets, { ...resources.informal_assets[0], id: 2, name: 'New' }]))
+  await act(async () => { toast.mock.calls.at(-1)![2].onClick() })
+  await waitFor(() => expect(result.current.informalAssets).toHaveLength(2))
+  expect(db.writes).toEqual(['informal_assets'])
+})
+
+test('committed period creation closes successfully; retry reads without creating another period', async () => {
+  const { result } = renderHook(() => useStore(false, 'admin'))
+  const old = { id: 1, label: 'Old', start_date: '2026-11-01', end_date: '2026-12-31', color: '#ffffff' }
+  enqueue('special_periods', good([old]))
+  await act(async () => { await result.current.refetchSlices(['specialPeriods']) })
+  enqueue('special_periods', bad)
+  await act(async () => { await expect(result.current.createSpecialPeriod({ label: 'New', startDate: '2026-11-01', endDate: '2026-12-31', color: '#ffffff' })).resolves.toBe(true) })
+  expect(result.current.specialPeriods.map(p => p.label)).toEqual(['Old'])
+  enqueue('special_periods', good([old, { ...old, id: 2, label: 'New' }]))
+  await act(async () => { toast.mock.calls.at(-1)![2].onClick() })
+  await waitFor(() => expect(result.current.specialPeriods.map(p => p.label)).toEqual(['Old', 'New']))
+  expect(db.writes).toEqual(['special_periods'])
+})
+
+test('committed delete completes despite read failure; read-only retry removes it without repeating deletion', async () => {
+  localStorage.setItem('auth_token', 'review-token')
+  const { result } = renderHook(() => useStore(false, 'admin'))
+  seedResources()
+  await act(async () => { await result.current.refetchSlices(['resources']) })
+  const before = resourceSnapshot(result.current)
+  db.rpc.mockResolvedValue({ data: '', error: null })
+  enqueue('event_restaurant_assignments', bad)
+  await act(async () => { await expect(result.current.deleteInformalAsset(1)).resolves.toBe(true) })
+  expect(resourceSnapshot(result.current)).toEqual(before)
+  expect(db.rpc).toHaveBeenCalledTimes(1)
+  expect(db.rpc).toHaveBeenCalledWith('delete_informal_asset_secure_v2', { p_token: 'review-token', p_asset_id: 1 })
+  await act(async () => { toast.mock.calls.at(-1)![2].onClick() })
+  await waitFor(() => expect(result.current.informalAssets).toEqual([]))
+  expect(db.rpc).toHaveBeenCalledTimes(1)
+})
+
+test('committed photo upload remains done after failed read and never uploads again on retry', async () => {
+  const { result } = renderHook(() => useStore(false, 'admin'))
+  seedResources()
+  await act(async () => { await result.current.refetchSlices(['resources']) })
+  const before = resourceSnapshot(result.current)
+  enqueue('event_restaurant_assignments', bad)
+  await act(async () => { await expect(result.current.uploadInformalAsset({ file: new File(['test'], 'test.webp'), name: 'Photo', uploadedBy: 'A' })).resolves.toMatchObject({ ok: true }) })
+  expect(resourceSnapshot(result.current)).toEqual(before)
+  await act(async () => { toast.mock.calls.at(-1)![2].onClick() })
+  await waitFor(() => expect(result.current.informalAssets).toEqual([]))
+  expect(db.upload).toHaveBeenCalledTimes(1)
+  expect(db.writes).toEqual(['informal_assets'])
+})
+
+test('rejected delete is not reported as completed and never offers a committed-write retry', async () => {
+  localStorage.setItem('auth_token', 'review-token')
+  const { result } = renderHook(() => useStore(false, 'admin'))
+  db.rpc.mockResolvedValue({ data: null, error: { message: 'permission denied' } })
+  await act(async () => { await expect(result.current.deleteInformalAsset(1)).resolves.toBe(false) })
+  expect(db.reads).toEqual([])
+  expect(toast.mock.calls.some(call => call[2]?.onClick)).toBe(false)
+})
+
+test.each([0, 1, 2])('bulk delete reports %s confirmed completions, keeps failures, and retries only reads', async saved => {
+  localStorage.setItem('auth_token', 'review-token')
+  const { result } = renderHook(() => useStore(false, 'admin'))
+  for (let i = 0; i < 2; i++) db.rpc.mockResolvedValueOnce(i < saved
+    ? { data: '', error: null } : { data: null, error: { message: 'permission denied' } })
+  enqueue('event_restaurant_assignments', bad)
+  await act(async () => { await expect(result.current.deleteInformalAssets([1, 2])).resolves.toEqual({ failed: [1, 2].slice(saved) }) })
+  const notice = toast.mock.calls.at(-1)!
+  expect(notice[0]).toContain(saved === 2 ? '변경은 저장됐지만' : `${saved}개 완료, ${2 - saved}개 실패`)
+  await act(async () => { notice[2].onClick() })
+  expect(db.rpc).toHaveBeenCalledTimes(2)
 })
 
 test('initial failure does not mark the store ready; foreground failure preserves loaded data and reports failure', async () => {

@@ -1038,4 +1038,8 @@ export const messagesEn: Record<string, string> = {
 "처리 결과를 확인하지 못했습니다. 새로고침 후 확인해 주세요.": "Could not confirm the result. Please refresh to check.",
 "승인은 완료됐지만 목록을 새로 불러오지 못했습니다. 새로고침 후 확인해 주세요.": "Approved, but the list could not refresh. Please refresh to check.",
 "거절은 완료됐지만 목록을 새로 불러오지 못했습니다. 새로고침 후 확인해 주세요.": "Rejected, but the list could not refresh. Please refresh to check.",
+  '변경은 저장됐지만 화면을 갱신하지 못했습니다. 다시 저장하지 말고 자료를 새로 불러와 주세요.': 'Your changes were saved, but the view could not refresh. Reload the data instead of saving again.',
+  '자료를 새로 불러왔습니다': 'Data refreshed.',
+  '다시 불러오기': 'Reload data',
+  '{saved}개 완료, {failed}개 실패했습니다. 목록을 갱신하지 못했으니 다시 불러온 뒤 실패한 항목을 확인해 주세요.': '{saved} completed, {failed} failed. The list could not refresh. Reload it and check the failed items.',
 }

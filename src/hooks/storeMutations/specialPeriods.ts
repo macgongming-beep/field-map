@@ -1,8 +1,10 @@
 import { ensureAffectedRows, reportMutationError, showToast, supabase } from './shared'
 import { msg } from '../../lib/msg'
+import { createCommittedWriteRefresh } from './refreshCommittedWrite'
 
 export function makeSpecialPeriodMutations(deps: { fetchAll: () => Promise<void> }) {
   const { fetchAll } = deps
+  const refreshSaved = createCommittedWriteRefresh(fetchAll)
 
   const createSpecialPeriod = async (input: {
     label: string
@@ -27,8 +29,7 @@ export function makeSpecialPeriodMutations(deps: { fetchAll: () => Promise<void>
       return false
     }
     if (!ensureAffectedRows(result.data, msg('특별기간을 등록하지 못했습니다.'))) return false
-    await fetchAll()
-    showToast(msg('특별기간이 등록됐습니다'))
+    await refreshSaved(msg('특별기간이 등록됐습니다'))
     return true
   }
 
@@ -55,8 +56,7 @@ export function makeSpecialPeriodMutations(deps: { fetchAll: () => Promise<void>
       return false
     }
     if (!ensureAffectedRows(result.data, msg('특별기간을 수정하지 못했습니다.'))) return false
-    await fetchAll()
-    showToast(msg('특별기간이 수정됐습니다'))
+    await refreshSaved(msg('특별기간이 수정됐습니다'))
     return true
   }
 
@@ -67,8 +67,7 @@ export function makeSpecialPeriodMutations(deps: { fetchAll: () => Promise<void>
       return
     }
     if (!ensureAffectedRows(result.data, msg('특별기간을 삭제하지 못했습니다.'))) return
-    await fetchAll()
-    showToast(msg('특별기간이 삭제됐습니다'))
+    await refreshSaved(msg('특별기간이 삭제됐습니다'))
   }
 
   return { createSpecialPeriod, updateSpecialPeriod, deleteSpecialPeriod }

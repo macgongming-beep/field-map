@@ -9,6 +9,7 @@ import { msg } from '../../lib/msg'
 import { ensureAffectedRows, reportMutationError } from './shared'
 import type { CalendarEvent, EventInformalAssignment, EventRestaurantAssignment, InformalKind } from '../../types'
 import { assignmentRevisionEnabled } from '../../config/assignmentRevision'
+import { createCommittedWriteRefresh } from './refreshCommittedWrite'
 
 export function makeV2AssignmentMutations(deps: {
   fetchAll: () => Promise<void>
@@ -21,6 +22,7 @@ export function makeV2AssignmentMutations(deps: {
   refreshGroupsFallback?: () => Promise<void>
 }) {
   const { fetchAll } = deps
+  const refreshSaved = createCommittedWriteRefresh(fetchAll)
   const refreshRestaurants = deps.refreshRestaurantBuildings ?? fetchAll
 
   const personalAssignment=async(kind:'informal'|'restaurant',action:'add'|'remove',eventId:number|undefined,
@@ -91,8 +93,7 @@ export function makeV2AssignmentMutations(deps: {
       return false
     }
     if (!ensureAffectedRows(data, msg('비공식 장소를 등록하지 못했습니다.'))) return false
-    await fetchAll()
-    showToast(msg('등록했습니다'))
+    await refreshSaved(msg('등록했습니다'))
     return true
   }
 
@@ -212,7 +213,7 @@ export function makeV2AssignmentMutations(deps: {
       showToast(msg('등록 실패: {message}', { message: error.message }), 'error')
       return { ok: false, error: error.message }
     }
-    await fetchAll()
+    await refreshSaved()
     return { ok: true, assetId: data?.id }
   }
 
@@ -333,7 +334,7 @@ export function makeV2AssignmentMutations(deps: {
 
   const deleteInformalAsset = async (assetId: number): Promise<boolean> => {
     if (!await deleteInformalAssetCore(assetId)) return false
-    await fetchAll()
+    await refreshSaved()
     return true
   }
 
@@ -349,9 +350,11 @@ export function makeV2AssignmentMutations(deps: {
     one: (id: number) => Promise<boolean>,
   ): Promise<{ failed: number[] }> => {
     if (ids.length === 0) return { failed: [] }
+    let saved = 0
     try {
       // allSettled 를 쓴다 — 하나가 던져도 나머지 결과를 잃지 않는다
       const results = await Promise.allSettled(ids.map((id) => one(id)))
+      saved = results.filter(result => result.status === 'fulfilled' && result.value === true).length
       return {
         failed: ids.filter((_id, index) => {
           const r = results[index]
@@ -359,7 +362,10 @@ export function makeV2AssignmentMutations(deps: {
         }),
       }
     } finally {
-      await fetchAll()
+      await refreshSaved(undefined, saved === ids.length ? undefined : msg(
+        '{saved}개 완료, {failed}개 실패했습니다. 목록을 갱신하지 못했으니 다시 불러온 뒤 실패한 항목을 확인해 주세요.',
+        { saved, failed: ids.length - saved },
+      ))
     }
   }
 

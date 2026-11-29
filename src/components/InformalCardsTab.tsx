@@ -468,17 +468,23 @@ export function InformalCardsTab({
         height: compressed.height,
         status: 'uploading',
       })
-      const result = await onUpload({
-        file: compressed.file,
-        name: item.name.trim() || copy.defaultAssetName,
-        uploadedBy: currentVisitor,
-        groupId: uploadGroupId,
-      })
-      if (result.ok) {
-        updateQueueItem(item.id, { status: 'done' })
-        okCount += 1
-      } else {
-        updateQueueItem(item.id, { status: 'error', error: result.error ?? copy.uploadFailed })
+      try {
+        const result = await onUpload({
+          file: compressed.file,
+          name: item.name.trim() || copy.defaultAssetName,
+          uploadedBy: currentVisitor,
+          groupId: uploadGroupId,
+        })
+        if (result.ok) {
+          updateQueueItem(item.id, { status: 'done' })
+          okCount += 1
+        } else {
+          updateQueueItem(item.id, { status: 'error', error: result.error ?? copy.uploadFailed })
+          failCount += 1
+        }
+      } catch (error) {
+        console.error('Informal upload failed', error)
+        updateQueueItem(item.id, { status: 'error', error: msg('처리 결과를 확인하지 못했습니다. 새로고침 후 확인해 주세요.') })
         failCount += 1
       }
     }

@@ -1127,17 +1127,23 @@ export function DesktopMap({
             onClick={async () => {
               if (!onCreateInformalPlace) return
               setSavingChild(true)
-              const ok = await onCreateInformalPlace({
-                name: childDraft.name,
-                createdBy: currentVisitor,
-                lat: childDraft.lat,
-                lng: childDraft.lng,
-                kind: childDraft.kind,
-                // ⚠ 언제나 지금 보고 있는 구역의 자식이다
-                parentId: selectedInformal.id,
-              })
-              setSavingChild(false)
-              if (ok) setChildDraft(null)
+              try {
+                const ok = await onCreateInformalPlace({
+                  name: childDraft.name,
+                  createdBy: currentVisitor,
+                  lat: childDraft.lat,
+                  lng: childDraft.lng,
+                  kind: childDraft.kind,
+                  // ⚠ 언제나 지금 보고 있는 구역의 자식이다
+                  parentId: selectedInformal.id,
+                })
+                if (ok) setChildDraft(null)
+              } catch (error) {
+                console.error('Informal place save failed', error)
+                showToast(msg('처리 결과를 확인하지 못했습니다. 새로고침 후 확인해 주세요.'), 'error')
+              } finally {
+                setSavingChild(false)
+              }
             }}
             type="button"
           >

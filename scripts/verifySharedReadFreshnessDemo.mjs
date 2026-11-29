@@ -250,10 +250,10 @@ try {
     const name = `${tag}-failed-read`, before = await snapshot()
     failedReadTable = 'event_restaurant_assignments'
     const saveResult = await page.evaluate(({ name, actor }) => window.freshnessStore
-      .createInformalPlace({ name, createdBy: actor, lat: 37, lng: 127 }).then(() => 'unexpected-success', e => e.message), { name, actor: actor.name })
+      .createInformalPlace({ name, createdBy: actor, lat: 37, lng: 127 }), { name, actor: actor.name })
     const createdRows = unwrap(await db.from('informal_assets').select('id').eq('name', name))
     fixtures.assets.push(...createdRows.map(row => row.id))
-    assert.equal(saveResult, 'Resource data load failed')
+    assert.equal(saveResult, true)
     assert.equal(createdRows.length, 1)
     assert.deepEqual(await snapshot(), before)
     failedReadTable = null

@@ -5,6 +5,7 @@ import { findActivePeriod } from '../utils/specialPeriod'
 import { getLocalDateString } from '../utils/dateUtils'
 import { PERIOD_COLORS } from '../types'
 import { msg } from '../lib/msg'
+import { showToast } from '../lib/toast'
 
 type PeriodInput = { label: string; startDate: string; endDate: string; color: string; hasInvitation: boolean }
 
@@ -156,6 +157,9 @@ export function SpecialPeriodSettings({
     try {
       const saved = await Promise.resolve(onCreateSpecialPeriod(input))
       if (saved !== false) setShowCreateModal(false)
+    } catch (error) {
+      console.error('Special period save failed', error)
+      showToast(msg('처리 결과를 확인하지 못했습니다. 새로고침 후 확인해 주세요.'), 'error')
     } finally {
       setSubmitting(false)
     }
@@ -167,6 +171,9 @@ export function SpecialPeriodSettings({
     try {
       const saved = await Promise.resolve(onUpdateSpecialPeriod(editingPeriod.id, input))
       if (saved !== false) setEditingPeriod(null)
+    } catch (error) {
+      console.error('Special period save failed', error)
+      showToast(msg('처리 결과를 확인하지 못했습니다. 새로고침 후 확인해 주세요.'), 'error')
     } finally {
       setSubmitting(false)
     }
