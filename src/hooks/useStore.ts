@@ -15,6 +15,7 @@ import { buildingDemandEnabled, calendarZoneBuildingDemandEnabled, buildingDeman
 import { createHistoryCoverage, historyScope, scopedHistoryRecoveryEnabled } from './scopedHistoryRecovery'
 import { createVisitSignalQueue, visitSignalDedupEnabled } from './visitSignalQueue'
 import { readSnapshotParts, SupersededReadError } from './supersededRead'
+import { sharedReadFreshnessEnabled } from './sharedReadFreshness'
 import { createTerritoryCheckpoint } from './territoryRealtimeContext'
 import { recoverTerritoryBuildings } from './recoverTerritoryBuildings'
 import { recoverRecipientBuildings, readRecipientBoundaries } from './recipientRecovery'
@@ -193,6 +194,14 @@ async function fetchAllPages<T>(
  * useStore() 를 호출한다). 실측으로 API 만 약 2.2MB · 47개 요청이었다.
  */
 export function useStore(enabled: boolean = true, role: Role = 'user', recipientUser?: string, requestedCalendarScope?: string, sessionUserName?: string, requestedBuildingDemand?: BuildingDemand) {
+  const sharedReadFreshness = sharedReadFreshnessEnabled()
+  const sharedReadVersions = useRef({ cards: 0, sessions: 0, resources: 0 }).current
+  useEffect(() => () => {
+    if (!sharedReadFreshness) return
+    ++sharedReadVersions.cards
+    ++sharedReadVersions.sessions
+    ++sharedReadVersions.resources
+  }, [sharedReadFreshness, sharedReadVersions, enabled, role, recipientUser, sessionUserName])
   const calendarScopeFeature = calendarWindowEnabled() && requestedCalendarScope !== undefined
   const calendarScope = calendarScopeFeature ? requestedCalendarScope : 'full'
   const calendarScopeRef = useRef(calendarScope)
@@ -460,6 +469,10 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
 
       case 'cards': {
         if (demandBuildings && buildingModeRef.current === 'landing') return 0
+        const version = sharedReadFreshness ? ++sharedReadVersions.cards : null
+        const assertCurrent = () => {
+          if (version !== null && version !== sharedReadVersions.cards) throw new SupersededReadError('Card read superseded')
+        }
         const buildingGeneration = buildingModeGeneration.current
         // 지역 목록도 여기서 받는다 — 카드의 region 값을 해석하는 재료라 늘 함께 쓰인다.
         // 표가 아직 없거나 실패하면 lib/regions 의 기본값이 그대로 남는다 (화면이 비지 않는다).
@@ -510,16 +523,20 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
         // running when the caller retries. earlySummaries itself never rejects.
         const finishCards = async () => {
           const [regionsRes, cardsRes] = await Promise.all([regionsQuery, cardsQueryPromise])
-          if (!regionsRes.error && regionsRes.data) {
-            setRegionsFromDatabase(regionsRes.data.map((r) => ({
-              id: r.id,
-              name: r.name,
-              city: r.city ?? '',
-              sortOrder: r.sort_order ?? 0,
-              nameZh: r.name_zh ?? '',
-              nameEn: r.name_en ?? '',
-            })))
+          assertCurrent()
+          const publishRegions = () => {
+            if (!regionsRes.error && regionsRes.data) {
+              setRegionsFromDatabase(regionsRes.data.map((r) => ({
+                id: r.id,
+                name: r.name,
+                city: r.city ?? '',
+                sortOrder: r.sort_order ?? 0,
+                nameZh: r.name_zh ?? '',
+                nameEn: r.name_en ?? '',
+              })))
+            }
           }
+          if (!sharedReadFreshness) publishRegions()
           if (cardsRes.error) {
             throw new Error('Card data load failed', { cause: cardsRes.error })
           }
@@ -538,8 +555,14 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
             const byId = new Map(summaries.map((card) => [card.id, card]))
             if (byId.size !== transformedCards.length) throw new Error('Missing recipient card summary')
             if (demandBuildings && buildingGeneration !== buildingModeGeneration.current) throw new SupersededReadError('Card summary superseded')
+            assertCurrent()
+            if (sharedReadFreshness) publishRegions()
             setCards(transformedCards.map((card) => ({ ...card, ...byId.get(card.id)! })))
-          } else setCards(transformedCards)
+          } else {
+            assertCurrent()
+            if (sharedReadFreshness) publishRegions()
+            setCards(transformedCards)
+          }
           return approxBytes
         }
         try { return await finishCards() }
@@ -562,6 +585,8 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
       case 'visits': {
         const sessionsOnly = slice === 'serviceSessions'
         const historiesOnly = slice === 'visitHistories'
+        // visits and serviceSessions share one snapshot, not two independent owners.
+        const sessionVersion = sharedReadFreshness && !historiesOnly ? ++sharedReadVersions.sessions : null
         const deferHistories = demandBuildings && buildingModeRef.current === 'landing'
         const coverageRead = historyRecovery && !sessionsOnly && !historiesRecovered
           ? historyCoverage.begin(historyScope(buildingsRef.current)) : null
@@ -603,6 +628,9 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
             }),
           ])
 
+          if (sessionVersion !== null && sessionVersion !== sharedReadVersions.sessions) {
+            throw new SupersededReadError('Service session read superseded')
+          }
           if (visitsRes.error) {
             throw new Error('Visit data load failed', { cause: visitsRes.error })
           }
@@ -744,6 +772,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
       }
 
       case 'resources': {
+        const version = sharedReadFreshness ? ++sharedReadVersions.resources : null
         const groupVersion = ++informalGroupReadVersion.current
         const [informalAssetsRes, eventInformalRes, eventRestaurantRes, informalGroupsRes] = await Promise.all([
           supabase.from('informal_assets').select('*').eq('archived', false).order('created_at', { ascending: false }),
@@ -752,6 +781,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
           supabase.from('informal_groups').select('*').order('position').order('created_at'),
         ])
 
+        if (version !== null && version !== sharedReadVersions.resources) throw new SupersededReadError('Resource read superseded')
         measure(informalAssetsRes.data)
         measure(eventInformalRes.data)
         measure(eventRestaurantRes.data)
@@ -880,7 +910,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
         return approxBytes
       }
     }
-  }, [recipientReader, recipientUser, role, calendarScopeFeature, sessionUserName, scopedHistories, publishCalendarEvents, historyRecovery, historyCoverage, queuedVisitRefresh, demandBuildings])
+  }, [recipientReader, recipientUser, role, calendarScopeFeature, sessionUserName, scopedHistories, publishCalendarEvents, historyRecovery, historyCoverage, queuedVisitRefresh, demandBuildings, sharedReadFreshness, sharedReadVersions])
 
   // 공개 API: 특정 slice만 fetch. 측정 자동 기록.
   // Slice 의존성: cards transform이 buildings 의존 → buildings 먼저 완료해야 함.
@@ -1187,7 +1217,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
         } catch (failure) {
           // Several route changes may supersede initial reads. Finish a complete
           // replacement within one shared deadline, without swallowing real errors.
-          if (!calendarScopeFeature || loadedOnceRef.current || !(failure instanceof SupersededReadError) || Date.now() >= deadline) throw failure
+          if ((!calendarScopeFeature && !sharedReadFreshness) || loadedOnceRef.current || !(failure instanceof SupersededReadError) || Date.now() >= deadline) throw failure
           retry = true
         }
       }
@@ -1512,6 +1542,8 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
   // Realtime 삭제 신호는 전체 목록을 다시 받지 않고 관련 메모리만 걷어낸다.
   // building 신호의 unitIds는 서버가 삭제 직전에 수집하므로 cascade 뒤에도 정확하다.
   const applyPlaceDeletionSignal = useCallback((signal: PlaceDeletionSignal) => {
+    // This local patch is authoritative even without a replacement resources read.
+    if (sharedReadFreshness) ++sharedReadVersions.resources
     if (demandBuildings) {
       ++buildingFullReadVersion.current
       ++historyReadVersion.current
@@ -1544,7 +1576,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
     setEventRestaurantAssignments((current) => current.filter(
       (assignment) => !isRestaurantAssignmentDeleted(assignment, signal, unitIds),
     ))
-  }, [applyBuildingsChange, returnVisits, demandBuildings, fetchSlice])
+  }, [applyBuildingsChange, returnVisits, demandBuildings, fetchSlice, sharedReadFreshness, sharedReadVersions])
 
   // 방문 기록 등으로 세대 하나가 바뀐 경우
   const patchUnit = useCallback((unitId: number, patch: Partial<Unit>) => {

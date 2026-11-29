@@ -13,6 +13,8 @@
 
 ## 목록
 
+공통 조회 안전성: [0181 오래된 카드·세션·배정 응답 차단](0181-demo-shared-read-freshness.md) (데모 검증, 리뷰 대기).
+
 Sentry 오류 대응: [0180 저장 후 읽기 복구와 구역 이동](0180-sentry-read-recovery-and-zone-navigation.md) (리뷰/배포 대기).
 
 속도 개선 운영 반영: [0159 검토 완료 개선과 조회 최적화 설정 운영 적용](0159-reviewed-performance-production-release.md).
