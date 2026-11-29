@@ -13,7 +13,7 @@
 
 ## 목록
 
-공통 조회 안전성: [0181 오래된 카드·세션·배정 응답 차단](0181-demo-shared-read-freshness.md) (데모 검증, 리뷰 대기).
+공통 조회 안전성: [0181 오래된 카드·세션·배정 응답 차단](0181-demo-shared-read-freshness.md) (독립 리뷰 P2 3건, 보완 전 운영 보류).
 
 Sentry 오류 대응: [0180 저장 후 읽기 복구와 구역 이동](0180-sentry-read-recovery-and-zone-navigation.md) (리뷰/배포 대기).
 
