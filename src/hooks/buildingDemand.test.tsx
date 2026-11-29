@@ -11,6 +11,7 @@ import { useStore } from './useStore'
 
 const state = vi.hoisted(() => ({
   reads: [] as { table: string; columns: string }[],
+  writes: [] as string[],
   rows: [] as RawBuilding[], changed: vi.fn(), summaries: vi.fn(), rpc: vi.fn(),
   buildingResponse: null as null | Promise<{ data: RawBuilding[]; error: unknown }>,
   historyResponse: null as null | Promise<{ data: unknown[]; error: unknown }>,
@@ -33,7 +34,7 @@ vi.mock('../lib/supabase', () => ({ supabase: {
     query.limit = () => { lookup = true; return query }
     for (const name of ['insert', 'update', 'upsert', 'delete']) query[name] = () => { writing = true; return query }
     query.then = async (resolve: (value: unknown) => void) => {
-      if (writing) return resolve({ data: [{ id: 1 }], error: null })
+      if (writing) { state.writes.push(table); return resolve({ data: [{ id: 1 }], error: null }) }
       state.reads.push({ table, columns })
       if (table === 'territory_regions' && state.regionResponse) {
         const response = state.regionResponse; state.regionResponse = null
@@ -78,7 +79,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup(); vi.unstubAllEnvs(); vi.clearAllMocks(); localStorage.clear()
-  state.reads = []; state.buildingResponse = null; state.historyResponse = null; state.regionResponse = null; state.cardError = false
+  state.reads = []; state.writes = []; state.buildingResponse = null; state.historyResponse = null; state.regionResponse = null; state.cardError = false
 })
 
 test.each((['admin', 'leader'] as const).flatMap(role => (['home', 'calendar'] as const).map(target => ({ role, target }))))('$role home defers progress but $target, territory and statistics restore required data', async ({ role, target }) => {
@@ -529,6 +530,90 @@ test('full history response cannot resurrect a targeted cancel even with separat
   await act(async () => { finish({ data: [{ id: 99, unit_id: 10, result: '만남', visited_at: '2026-11-13', created_at: '2026-11-13T00:00:00Z' }], error: null }); await old })
   expect(result.current.visitHistories).toEqual([])
   expect(state.rpc).toHaveBeenCalledWith('invalidate_visit_history_tx', expect.objectContaining({ p_history_id: 99 }))
+})
+
+test.each(['save', 'cancel'] as const)('%s recovery interrupted by a detail read retries only the read and waits for fresh data', async action => {
+  const { result } = renderHook(() => useStore(true, 'leader', undefined, undefined, 'tester', 'map'))
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  const savedHistory = { id: 99, unitId: 10, visitor: 'tester', result: '만남', visitedAt: '2026-11-13' }
+  if (action === 'cancel') {
+    state.rows[0].units[0].status = '만남'
+    state.changed.mockResolvedValueOnce({ buildings: [toBuilding(state.rows[0])], histories: [savedHistory] })
+    await act(async () => { await result.current.syncChangedBuildings([1]) })
+  }
+  state.writes = []; state.rpc.mockClear(); state.reads = []
+  const stale = structuredClone(state.rows)
+  state.rows[0].units[0].status = action === 'save' ? '부재' : '미방문'
+  state.changed.mockRejectedValueOnce(new Error('targeted refresh offline'))
+  let finishOld!: (value: { data: RawBuilding[]; error: null }) => void
+  state.buildingResponse = new Promise(resolve => { finishOld = resolve })
+  let pending!: Promise<void>, completed = false
+  act(() => {
+    pending = (action === 'save' ? result.current.updateUnitStatus(1, 10, '부재') : result.current.undoLatestVisit(1, 10))
+      .then(() => { completed = true })
+  })
+  await waitFor(() => expect(state.buildingResponse).toBeNull())
+  // Opening the unit (or a realtime update) supersedes the full recovery read.
+  await act(async () => { await result.current.syncChangedBuildings([1]) })
+  let finishFresh!: (value: { data: RawBuilding[]; error: null }) => void
+  state.buildingResponse = new Promise(resolve => { finishFresh = resolve })
+  await act(async () => { finishOld({ data: stale, error: null }) })
+  await waitFor(() => expect(state.buildingResponse).toBeNull())
+  expect(completed).toBe(false)
+  expect(result.current.buildings[0].units[0].status).toBe(action === 'save' ? '부재' : '미방문')
+  await act(async () => { finishFresh({ data: state.rows, error: null }); await pending })
+  expect(completed).toBe(true)
+  expect(buildingReads()).toHaveLength(2)
+  expect(result.current.buildings[0].units[0].status).toBe(action === 'save' ? '부재' : '미방문')
+  expect(result.current.visitHistories).toEqual([])
+  if (action === 'save') expect(state.writes).toEqual(['units', 'visit_histories'])
+  else expect(state.rpc.mock.calls.filter(([name]) => name === 'invalidate_visit_history_tx')).toHaveLength(1)
+})
+
+test('failed post-save full recovery rejects instead of reporting success', async () => {
+  const { result } = renderHook(() => useStore(true, 'leader', undefined, undefined, 'tester', 'map'))
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  state.writes = []; state.reads = []
+  state.changed.mockRejectedValueOnce(new Error('targeted offline'))
+  state.buildingResponse = Promise.resolve({ data: [], error: new Error('full offline') })
+  await act(async () => { await expect(result.current.updateUnitStatus(1, 10, '부재')).rejects.toThrow('Building data load failed') })
+  expect(buildingReads()).toHaveLength(1)
+  expect(state.writes).toEqual(['units', 'visit_histories'])
+})
+
+test('post-cancel recovery retries when history, not buildings, is superseded and never resurrects the cancelled visit', async () => {
+  const { result } = renderHook(() => useStore(true, 'leader', undefined, undefined, 'tester', 'map'))
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  state.rows[0].units[0].status = '만남'
+  state.changed.mockResolvedValueOnce({ buildings: [toBuilding(state.rows[0])], histories: [
+    { id: 99, unitId: 10, visitor: 'tester', result: '만남', visitedAt: '2026-11-13' },
+  ] })
+  await act(async () => { await result.current.syncChangedBuildings([1]) })
+  state.rpc.mockClear(); state.reads = []
+  state.rows[0].units[0].status = '미방문'
+  state.changed.mockRejectedValueOnce(new Error('targeted offline'))
+  let finishBuildings!: (value: { data: RawBuilding[]; error: null }) => void
+  state.buildingResponse = new Promise(resolve => { finishBuildings = resolve })
+  let pending!: Promise<void>, completed = false
+  act(() => { pending = result.current.undoLatestVisit(1, 10).then(() => { completed = true }) })
+  await waitFor(() => expect(state.buildingResponse).toBeNull())
+  let finishHistory!: (value: { data: unknown[]; error: null }) => void
+  state.historyResponse = new Promise(resolve => { finishHistory = resolve })
+  await act(async () => { finishBuildings({ data: state.rows, error: null }) })
+  await waitFor(() => expect(state.historyResponse).toBeNull())
+  await act(async () => { await result.current.syncChangedBuildings([1]) })
+  state.buildingResponse = new Promise(resolve => { finishBuildings = resolve })
+  await act(async () => { finishHistory({ data: [
+    { id: 99, unit_id: 10, result: '만남', visited_at: '2026-11-13', created_at: '2026-11-13T00:00:00Z' },
+  ], error: null }) })
+  await waitFor(() => expect(state.buildingResponse).toBeNull())
+  expect(completed).toBe(false)
+  expect(result.current.visitHistories).toEqual([])
+  await act(async () => { finishBuildings({ data: state.rows, error: null }); await pending })
+  expect(completed).toBe(true)
+  expect(result.current.visitHistories).toEqual([])
+  expect(buildingReads()).toHaveLength(2)
+  expect(state.rpc.mock.calls.filter(([name]) => name === 'invalidate_visit_history_tx')).toHaveLength(1)
 })
 
 test.each(['calendar', 'zone'] as BuildingDemand[])('store itself restores full %s reads when the new flag is explicitly false', async mode => {

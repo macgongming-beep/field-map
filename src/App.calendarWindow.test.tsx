@@ -7,13 +7,17 @@ import App from './App'
 import { CalendarReadContext } from './hooks/CalendarReadContext'
 import { RouteReadGate, TerritoryReadGate } from './hooks/RouteReadGate'
 import { routeSkipsTerritory } from './hooks/RouteReadContext'
+import { SupersededReadError } from './hooks/supersededRead'
 
 const state = vi.hoisted(() => ({
   ready: true, scope: '', sessionUser: undefined as string | undefined, role: '', mounts: 0, shellMounts: 0, noticeMounts: 0,
   moduleRequests: 0, moduleReady: 0, moduleReject: false, storeLoading: false, recipientBaseReady: false,
   buildingReady: true, buildingError: false, buildingScope: undefined as string | undefined, retryBuilding: vi.fn(async () => {}),
   auth: { user: { id: 1, name: 'Admin', role: 'admin' } as { id: number; name: string; role: string } | null, allUsers: [], loading: false },
+  refetchSlices: vi.fn(), syncCreatedUnits: vi.fn(), captureException: vi.fn(),
+  unitCreated: null as null | ((ids: number[]) => void), unitRecover: null as null | (() => void),
 }))
+vi.mock('./lib/sentry', () => ({ Sentry: { captureException: state.captureException } }))
 vi.mock('./lib/sharedModuleLoader', async importOriginal => {
   const { createSharedModuleLoader } = await importOriginal<typeof import('./lib/sharedModuleLoader')>()
   return { createSharedModuleLoader: <T,>(importModule: () => Promise<T>) => {
@@ -33,11 +37,13 @@ vi.mock('./hooks/useStore', () => ({ useStore: (_enabled: boolean, role: string,
   state.buildingScope = buildingScope
   return { loading: state.storeLoading, error: null, calendarScopeReady: state.ready, calendarReadError: false,
     buildingScopeReady: state.buildingReady, buildingReadError: state.buildingError, retryBuildingRead: state.retryBuilding,
-    recipientBaseReady: state.recipientBaseReady }
+    recipientBaseReady: state.recipientBaseReady, refetchSlices: state.refetchSlices, syncCreatedUnits: state.syncCreatedUnits }
 } }))
 vi.mock('./hooks/useCalendarRealtime', () => ({ useCalendarRealtime: () => {} }))
 vi.mock('./hooks/usePlaceDeletionRealtime', () => ({ usePlaceDeletionRealtime: () => {} }))
-vi.mock('./hooks/useUnitCreationRealtime', () => ({ useUnitCreationRealtime: () => {} }))
+vi.mock('./hooks/useUnitCreationRealtime', () => ({ useUnitCreationRealtime: (onCreate: (ids: number[]) => void, options: { onRecover: () => void }) => {
+  state.unitCreated = onCreate; state.unitRecover = options.onRecover
+} }))
 vi.mock('./lib/pwa', () => ({ applyUpdate: vi.fn() }))
 vi.mock('./components/MobileHome', () => ({ MobileHome: ({ onChangeViewMode }: { onChangeViewMode?: (role: string) => void }) => {
   useState(() => { state.shellMounts++; return null })
@@ -72,6 +78,9 @@ function CalendarConsumer() {
   </>
 }
 beforeEach(() => {
+  state.refetchSlices.mockReset().mockResolvedValue(undefined)
+  state.syncCreatedUnits.mockReset().mockResolvedValue(undefined)
+  state.captureException.mockClear()
   state.ready = true
   state.moduleRequests = 0; state.moduleReady = 0; state.moduleReject = false; state.storeLoading = false; state.recipientBaseReady = false
   state.buildingReady = true; state.buildingError = false; state.retryBuilding.mockClear()
@@ -81,6 +90,22 @@ beforeEach(() => {
   state.auth.loading = false
   window.localStorage.clear()
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+})
+
+test.each(['reconnect', 'fallback'] as const)('unit-created %s consumes cancellations but reports genuine recovery failures', async source => {
+  render(<MemoryRouter><App /></MemoryRouter>)
+  await screen.findByText('detail mounted')
+  state.syncCreatedUnits.mockRejectedValue(new Error('unit lookup failed'))
+  const invoke = () => source === 'reconnect' ? state.unitRecover!() : state.unitCreated!([10])
+  state.refetchSlices.mockRejectedValueOnce(new SupersededReadError('Building read superseded'))
+  invoke()
+  await waitFor(() => expect(state.refetchSlices).toHaveBeenCalledTimes(1))
+  expect(state.captureException).not.toHaveBeenCalled()
+  const error = new Error('building read offline')
+  state.refetchSlices.mockRejectedValueOnce(error)
+  invoke()
+  await waitFor(() => expect(state.captureException).toHaveBeenCalledWith(error, { tags: { read_source: 'unit-created-recovery' } }))
+  expect(state.refetchSlices).toHaveBeenLastCalledWith(['buildings', 'cards'], { triggeredBy: 'realtime:unit-created-recovery' })
 })
 
 test('mobile volunteer code starts during data loading, without mounting the home or its providers', async () => {

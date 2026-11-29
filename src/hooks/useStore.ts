@@ -26,6 +26,7 @@ import { recipientCardScopeEnabled } from '../lib/recipientCardScope'
 import { supabase } from '../lib/supabase'
 import { trackFetch } from '../lib/perfTracker'
 import { withLoadDeadline } from '../lib/loadDeadline'
+import { retryVisitRecovery } from './retryVisitRecovery'
 import { msg } from '../lib/msg'
 import { showToast } from '../lib/toast'
 import { findActivePeriodId } from '../utils/specialPeriod'
@@ -661,7 +662,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
         }
         try {
         if (scope !== 'full') {
-          const events = await withLoadDeadline(readScopedCalendar(scope))
+          const events = await withLoadDeadline(readScopedCalendar(scope), 45_000, 'calendar-window')
           measure(events)
           if (scope !== calendarScopeRef.current || version !== calendarReadVersion.current) throw new SupersededReadError('Calendar scope superseded')
           publishCalendarEvents(events)
@@ -689,7 +690,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
           fetchAllPages((from, to) => supabase.from('event_card_assignments').select('*').order('id').range(from, to)),
           fetchAllPages((from, to) => supabase.from('event_card_assignment_cards').select('*').order('id').range(from, to)),
         ])
-        const [eventsRes, eventCardAssignmentsRes, eventAssignmentCardsRes] = await (calendarScopeFeature ? withLoadDeadline(calendarParts) : calendarParts)
+        const [eventsRes, eventCardAssignmentsRes, eventAssignmentCardsRes] = await (calendarScopeFeature ? withLoadDeadline(calendarParts, 45_000, 'calendar-full') : calendarParts)
 
         if (eventsRes.error) {
           throw new Error('Calendar data load failed', { cause: eventsRes.error })
@@ -1181,7 +1182,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
         try {
           await withLoadDeadline(fetchSlices(ALL_SLICES, {
             triggeredBy: retry ? 'initial:calendar-scope-retry' : recovery ? 'foreground' : 'fetchAll',
-          }), Math.max(1, deadline - Date.now()))
+          }), Math.max(1, deadline - Date.now()), recovery ? 'foreground' : 'initial-load')
           break
         } catch (failure) {
           // Several route changes may supersede initial reads. Finish a complete
@@ -1380,7 +1381,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
     if (completeBuildingIdsRef.current.has(id)) return
     const pending = buildingDetailReads.current.get(id)
     if (pending) return pending
-    const work = withLoadDeadline(syncChangedBuildings([id], true)).then(() => {
+    const work = withLoadDeadline(syncChangedBuildings([id], true), 45_000, 'building-detail').then(() => {
       if (!completeBuildingIdsRef.current.has(id)) throw new Error('Building no longer available')
     })
     buildingDetailReads.current.set(id, work)
@@ -1425,6 +1426,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
   }, [historyCoverage])
 
   const refreshVisitUnit = useCallback(async (unitId: number) => {
+    const session = recipientSnapshotSession.current
     const building = buildingsRef.current.find((b) => b.units.some((u) => u.id === unitId))
     try {
       if (!building) throw new Error('Unit is no longer in the local building snapshot')
@@ -1434,7 +1436,17 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
       if (queuedVisitRefresh && !historyStoreActive.current) throw new SupersededReadError('Building store disposed')
       // The write already succeeded. Recover authoritative status/history, not
       // just the optimistic patch, if the targeted read is unavailable.
-      await fetchSlices(['buildings', 'cards', 'visits'], { triggeredBy: 'mutation:visit-recovery' })
+      try {
+        await retryVisitRecovery(
+          () => fetchSlices(['buildings', 'cards', 'visits'], { triggeredBy: 'mutation:visit-recovery' }),
+          () => historyStoreActive.current && session === recipientSnapshotSession.current,
+        )
+      } catch (error) {
+        if (historyStoreActive.current && session === recipientSnapshotSession.current) {
+          showToast(msg('자료를 불러오지 못했습니다. 연결을 확인하고 다시 시도해 주세요.'), 'error')
+        }
+        throw error
+      }
     }
   }, [fetchSlices, syncVisitOrRealtime, queuedVisitRefresh])
 
@@ -1577,7 +1589,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
             const slices: Slice[] = acquiredBuildingMode.current === 'home' && buildingModeRef.current === 'calendar'
               ? ['buildings'] : acquiredBuildingMode.current === 'landing' && needsBuildingSummaries(buildingModeRef.current)
                 ? ['buildings', 'cards', 'visitHistories'] : ['buildings', 'cards', 'visits']
-            await withLoadDeadline(fetchSlices(slices, { triggeredBy: 'navigation:building-demand' }))
+            await withLoadDeadline(fetchSlices(slices, { triggeredBy: 'navigation:building-demand' }), 45_000, 'building-navigation')
             return
           } catch (failure) {
             if (!historyStoreActive.current) return
@@ -1648,7 +1660,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
         const dirty = dirtyParticipantIds.current
         const ids = calendarEventsRef.current.filter(event => dirty === null || dirty.has(event.id)).map(event => event.id)
         if (!ids.length) { dirtyParticipantIds.current = new Set(); return }
-        const participants = await withLoadDeadline(readCalendarParticipants(ids))
+        const participants = await withLoadDeadline(readCalendarParticipants(ids), 45_000, 'calendar-participants')
         if (lifecycle !== participantLifecycle.current) return
         if (epoch !== calendarCacheEpoch.current || version !== calendarReadVersion.current || scope !== calendarScopeRef.current) continue
         const update = (events: CalendarEvent[]) => events.map(event => participants.has(event.id)

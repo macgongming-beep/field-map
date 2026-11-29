@@ -300,10 +300,16 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
   })
 
   // 다른 봉사자가 세대를 추가하면 해당 행만 받아 현재 건물에 붙인다.
-  const recoverCreatedUnits = useCallback(() => refetchSlices(
-    ['buildings', 'cards'],
-    { triggeredBy: 'realtime:unit-created-recovery' },
-  ), [refetchSlices])
+  const recoverCreatedUnits = useCallback(async () => {
+    try {
+      await refetchSlices(['buildings', 'cards'], { triggeredBy: 'realtime:unit-created-recovery' })
+    } catch (error) {
+      if (!(error instanceof SupersededReadError)) Sentry.captureException(error, {
+        tags: { read_source: 'unit-created-recovery' },
+      })
+      console.warn('[unit creation realtime] recovery failed:', error)
+    }
+  }, [refetchSlices])
   useUnitCreationRealtime((unitIds) => {
     void syncCreatedUnits(unitIds).catch((error) => {
       console.warn('[unit creation realtime] sync failed:', error)

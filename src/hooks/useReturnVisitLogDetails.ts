@@ -15,7 +15,7 @@ export function useReturnVisitLogDetails(id: number | null, snapshot: ReturnVisi
   useEffect(() => {
     if (!enabled || id === null) return
     let active = true
-    void withLoadDeadline(readReturnVisitLogs(id)).then((logs) => {
+    void withLoadDeadline(readReturnVisitLogs(id), 45_000, 'return-visit-detail').then((logs) => {
       if (active && getAuthToken() === token) setState({ id, token, snapshot, retry, logs, error: false })
     }, () => {
       if (active && getAuthToken() === token) setState({ id, token, snapshot, retry, logs: [], error: true })

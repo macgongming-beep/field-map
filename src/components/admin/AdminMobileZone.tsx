@@ -13,7 +13,7 @@ import type { AppLanguage } from '../../i18n'
 //
 // 비공식 / 식당 탭은 기존 InformalCardsTab / RestaurantsTab 재사용.
 
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import type { Building, CardBoundary, InformalAsset, InformalGroup, InformalKind, Role, TerritoryCard, VisitHistory } from '../../types'
 import { compareTerritoryCardsByOperationalPriority, getTerritoryCardOperationalState } from '../../utils/cardSearch'
@@ -196,9 +196,9 @@ export function AdminMobileZone({
       : 'territory'
 
   const [view, setView] = useState<ViewMode>('list')
-  const [level, setLevel] = useState<Level>(urlLevel)
-  const [selectedRegion, setSelectedRegion] = useState(urlRegion)
-  const [selectedDong, setSelectedDong] = useState(urlDong)
+  const level = urlLevel
+  const selectedRegion = urlRegion
+  const selectedDong = urlDong
   const [query, setQuery] = useState('')
   const [showDoneExcludedCards, setShowDoneExcludedCards] = useState(false)
   // 동/카드 목록 타입 필터 (지도뷰처럼 전체/주택/상가) — 0개면 목록에서 숨김
@@ -213,25 +213,17 @@ export function AdminMobileZone({
     setSearchParams(next, { replace: true })
   }
 
-  // 드릴 상태 + scope URL 동기화 (replace — 히스토리 오염 방지)
-  useEffect(() => {
-    const next = new URLSearchParams(searchParams)
-    if (level === 'regions') next.delete('level'); else next.set('level', level)
-    if (selectedRegion) next.set('region', selectedRegion); else next.delete('region')
-    if (selectedDong) next.set('dong', selectedDong); else next.delete('dong')
-    if (next.toString() !== searchParams.toString()) {
-      setSearchParams(next, { replace: true })
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [level, selectedRegion, selectedDong, scope])
-
-  // 외부에서 URL 이 바뀐 경우 (브라우저 뒤로가기 등) 상태도 따라감
-  useEffect(() => {
-    if (urlLevel !== level) setLevel(urlLevel)
-    if (urlRegion !== selectedRegion) setSelectedRegion(urlRegion)
-    if (urlDong !== selectedDong) setSelectedDong(urlDong)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [urlLevel, urlRegion, urlDong])
+  // One source of truth prevents URL changes from echoing stale drill state back.
+  const setDrill = (nextLevel: Level, region: string, dong = '') => {
+    setSearchParams(previous => {
+      const next = new URLSearchParams(previous)
+      if (nextLevel === 'regions') next.delete('level'); else next.set('level', nextLevel)
+      if (region) next.set('region', region); else next.delete('region')
+      if (dong) next.set('dong', dong); else next.delete('dong')
+      return next
+    }, { replace: true })
+    setQuery('')
+  }
 
   const informalCount = countInformalCards(informalAssets)
   const restaurantCount = buildings.reduce((acc, b) => {
@@ -424,26 +416,16 @@ export function AdminMobileZone({
 
   // ── 네비게이션 ────────────────────────────
   const goToRegion = (region: string) => {
-    setSelectedRegion(region)
-    setSelectedDong('')
-    setLevel('dongs')
-    setQuery('')
+    setDrill('dongs', region)
   }
   const goToDong = (dong: string) => {
-    setSelectedDong(dong)
-    setLevel('cards')
-    setQuery('')
+    setDrill('cards', selectedRegion, dong)
   }
   const goBack = () => {
     if (level === 'cards') {
-      setLevel('dongs')
-      setSelectedDong('')  // 동 선택 해제해야 breadcrumb + 지도 범위가 처인구로 복귀
-      setQuery('')
+      setDrill('dongs', selectedRegion)
     } else if (level === 'dongs') {
-      setLevel('regions')
-      setSelectedRegion('')
-      setSelectedDong('')
-      setQuery('')
+      setDrill('regions', '')
     }
   }
 

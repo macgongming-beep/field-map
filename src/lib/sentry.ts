@@ -2,6 +2,7 @@
 // DSN은 환경변수로 (VITE_SENTRY_DSN), 없으면 비활성화 (개발/PR 환경에서 조용히 꺼짐)
 import * as Sentry from '@sentry/react'
 import { normalizeSentryDsn } from './sentryDsn'
+import { LoadDeadlineError } from './loadDeadline'
 
 const SECRET_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
 
@@ -53,7 +54,14 @@ export function initSentry() {
     // 무한 루프 / 알 수 없는 에러 자동 무시
     // 세션 토큰(UUID)이 콘솔·요청 기록에 섞여 들어가도 Sentry 로 보내지 않는다.
     beforeBreadcrumb: (breadcrumb) => scrubSecrets(breadcrumb),
-    beforeSend: (event) => scrubSecrets(event),
+    beforeSend: (event, hint) => {
+      const error = hint.originalException
+      if (error instanceof LoadDeadlineError) {
+        event.tags = { ...event.tags, load_operation: error.diagnostics.operation }
+        event.contexts = { ...event.contexts, load_deadline: { ...error.diagnostics } }
+      }
+      return scrubSecrets(event)
+    },
     ignoreErrors: [
       'ResizeObserver loop limit exceeded',
       'Non-Error promise rejection captured',

@@ -13,6 +13,8 @@
 
 ## 목록
 
+Sentry 오류 대응: [0180 저장 후 읽기 복구와 구역 이동](0180-sentry-read-recovery-and-zone-navigation.md) (리뷰/배포 대기).
+
 속도 개선 운영 반영: [0159 검토 완료 개선과 조회 최적화 설정 운영 적용](0159-reviewed-performance-production-release.md).
 
 리뷰와 후속 작업 인계: [2026-11-22 클로드 속도 개선 리뷰 인계](../performance-review-handoff-2026-11-22.md).
