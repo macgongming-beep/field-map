@@ -15,7 +15,7 @@
 
 공통 조회 안전성: [0181 오래된 카드·세션·배정 응답 차단](0181-demo-shared-read-freshness.md) (리뷰 3건 및 완료 경계 보완, 데모 재검증·독립 재검토 완료).
 공통 조회 운영 전환: [0182 기존 운영 기능 보존·스위치·배포 검증](0182-production-shared-read-freshness.md) (운영 적용 완료).
-조회 실패 보존: [0183 실패와 정상 빈 응답 구분](0183-demo-shared-read-failure-guard.md) (데모 검증 완료, 독립 리뷰·운영 승인 대기).
+조회 실패 보존: [0183 실패와 정상 빈 응답 구분](0183-demo-shared-read-failure-guard.md) (독립 리뷰 P2 세 건, 운영 승인 보류).
 
 Sentry 오류 대응: [0180 저장 후 읽기 복구와 구역 이동](0180-sentry-read-recovery-and-zone-navigation.md) (리뷰/배포 대기).
 
