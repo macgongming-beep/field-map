@@ -52,6 +52,17 @@ Results before publication:
   separately confirmed on the physical phone.
 - Private evidence: `backups/nav-cleanup-20261130/`.
 
+## Published demo
+
+- Code: `1a33e4a`; running build `20261130102743`.
+- Deployment: `dpl_nPMYMYqJtTyb6GksA3vxNf7vxDoP`.
+- Artifact: `4912c701b050f8e3dd0dec7475769a512f6df1a6a26ee5ff688b0aeeef6514bc`.
+- All 30 public HTML/worker/JS/CSS files byte-match the verified prebuilt output.
+- Public WebKit repeats Settings/manual update and the five modeled-device
+  routes with the same geometry. No page errors or failed business requests;
+  one canceled Vercel analytics-script request is recorded separately.
+- Production remains `dpl_9ZnCWF1csVZzGARTjmAk5fCKXLEo`, unchanged.
+
 ## Earlier read/cache work still awaiting release
 
 - 0191: recipient building details on demand and navigation readiness.
