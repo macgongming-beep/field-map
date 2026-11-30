@@ -5,6 +5,8 @@ import { useSettingsCalendarScope } from './hooks/useSettingsCalendarScope'
 import { CalendarReadContext } from './hooks/CalendarReadContext'
 import { RouteReadContext, TerritoryReadContext, routeSkipsTerritory } from './hooks/RouteReadContext'
 import { routeStartupReadyEnabled } from './lib/routeStartupReadiness'
+import { recipientNavigationReadyEnabled } from './lib/recipientNavigationReadiness'
+import { isPersonalSettingsRoute } from './utils/personalSettingsRoute'
 import { homeEventDetailId } from './lib/eventDetailNavigation'
 import { Toast } from './components/Toast'
 import { MeetingProvider } from './features/meetingNotes/MeetingProvider'
@@ -35,6 +37,7 @@ import { chooseAppScreen } from './utils/appScreen'
 import { recipientPreviewEnabled } from './lib/recipientPreview'
 import { recipientStoreEnabled } from './lib/recipientStore'
 import { personalMapRetentionEnabled, personalMapTarget } from './lib/personalMapRetention'
+import { recipientBuildingDemandEnabled, recipientBuildingScope } from './lib/recipientBuildingDemand'
 import { recipientCardScopeEnabled } from './lib/recipientCardScope'
 import { ScopedCardContext } from './hooks/useCardDirectory'
 import { syncLanguageToServiceWorker } from './lib/swLanguage'
@@ -151,9 +154,11 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
     return recipientUser && personalMapRetentionEnabled() && kind
       ? { key: `${location.key}:${location.search}`, kind } : undefined
   }, [recipientUser, location.pathname, location.search, location.key])
+  const recipientBuildings = recipientBuildingDemandEnabled(actualRole, Boolean(recipientUser))
+    ? { scope: recipientBuildingScope(location.pathname, location.search, isDesktop), entry: `${location.key}:${location.pathname}:${location.search}` } : undefined
 
   const {
-    buildingScopeReady, buildingReadError, retryBuildingRead, buildingDetailReader, fullBuildingReader, serviceLabelSource, recipientBaseReady,
+    buildingScopeReady, territoryScopeReady, requestTerritory, buildingReadError, retryBuildingRead, buildingDetailReader, fullBuildingReader, serviceLabelSource, recipientBaseReady,
     calendarScopeReady, calendarReadError, retryCalendarRead, invalidateCalendarCache, refreshCalendarParticipants,
     personalMapRead, cards,
     buildings,
@@ -273,7 +278,7 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
     approveRestaurantRequest,
     rejectRestaurantRequest,
   } = useStore(storeEnabled, actualRole, recipientUser, calendarScope, user?.name,
-    buildingDemandForRoute(actualRole, location.pathname, location.search, isDesktop, mobileViewMode), personalMap)
+    buildingDemandForRoute(actualRole, location.pathname, location.search, isDesktop, mobileViewMode), personalMap, recipientBuildings)
 
   // Phase 2: 캘린더/배정 Realtime → calendar slice만 refetch
   // (useUserChats가 이 책임을 갖고 있었으나 전체 fetchAll 호출하던 증폭점 제거)
@@ -402,8 +407,10 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
   // 0173: a volunteer's mobile home, month view and 나의 봉사 open once the non-territory part
   // of the first snapshot is in; personal territory keeps loading. Event details wait behind
   // TerritoryReadGate and 나의 봉사 tools behind FullBuildingGate; other routes keep the full wait.
-  const recipientEarlyRoute = Boolean(recipientUser) && !isDesktop
-    && (((location.pathname === '/' || location.pathname === '/territory') && !location.search) || location.pathname === '/calendar')
+  const recipientSettings = Boolean(recipientUser) && recipientNavigationReadyEnabled()
+    && isPersonalSettingsRoute(location.pathname, location.search)
+  const recipientEarlyRoute = Boolean(recipientUser) && (recipientSettings || (!isDesktop
+    && (((location.pathname === '/' || location.pathname === '/territory') && !location.search) || location.pathname === '/calendar')))
   const storeLoading = loading && !(recipientBaseReady && recipientEarlyRoute)
   // 무엇을 그릴지는 utils/appScreen 이 정한다 (순서가 미묘해 시험을 붙였다).
   const screen = chooseAppScreen({ user, authLoading, loading: recipientPreview ? false : storeLoading, error: recipientPreview ? null : error })
@@ -459,7 +466,7 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
   // The mobile month view renders from events alone. Territory data keeps loading;
   // its detail and assignment editors wait behind TerritoryReadGate instead.
   const routeNeedsBuildings = needsBuildings && !routeSkipsTerritory(isDesktop, location.pathname) && !recipientEarlyRoute
-  const needsCalendar = windowedCalendar && location.pathname !== '/calendar' && !homeCalendarDetail && !calendarScopeReady
+  const needsCalendar = !recipientSettings && windowedCalendar && location.pathname !== '/calendar' && !homeCalendarDetail && !calendarScopeReady
   const needsPersonalMap = personalMapRead?.ready === false
   const startupNeedsBuildings = routeStartupReadyEnabled() ? routeNeedsBuildings : needsBuildings && !recipientEarlyRoute
   if (startup && startupNeedsBuildings) {
@@ -519,8 +526,9 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
           retry: () => { if (routeNeedsBuildings) void retryBuildingRead().catch(() => {}); else if (needsPersonalMap) personalMapRead.retry(); else void retryCalendarRead().catch(() => {}) },
         }}>
         <TerritoryReadContext.Provider value={{
-          ready: !needsBuildings,
-          error: needsBuildings && buildingReadError,
+          request: requestTerritory,
+          ready: territoryScopeReady ?? !needsBuildings,
+          error: !(territoryScopeReady ?? !needsBuildings) && buildingReadError,
           retry: () => { void retryBuildingRead().catch(() => {}) },
         }}>
         {isDesktop ? (

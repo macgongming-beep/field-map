@@ -33,6 +33,8 @@ export function createRecipientStoreReader(userName: string) {
   let active = true
   let pending: ReturnType<typeof load> | undefined
   let allowed: Set<number> | null = null
+  let metadataScope: number[] | null = null
+  let detailTarget = 'full'
   let calendarSnapshot: CalendarEvent[] | undefined
   let snapshotBaseline: string | null | undefined
   let generation = 0
@@ -90,10 +92,21 @@ export function createRecipientStoreReader(userName: string) {
     ])].sort((a, b) => a - b)
     return ids
   }
+  async function detailIds(calendar?: CalendarEvent[], knownEventIds?: readonly number[]) {
+    if (detailTarget.startsWith('event:')) {
+      const [, eventId, cardId] = detailTarget.split(':')
+      const events = calendar ?? await api.assignments()
+      check()
+      return [...new Set(assignedServiceScope(events.find(event => event.id === Number(eventId)), userName,
+        cardId ? Number(cardId) : undefined).ids)].sort((a, b) => a - b)
+    }
+    const ids = await scopeIds(calendar, knownEventIds)
+    return detailTarget.startsWith('card:') ? ids.filter(id => id === Number(detailTarget.slice(5))) : ids
+  }
   async function load() {
     const requestGeneration = generation
     const baseline = snapshotBaseline
-    const ids = await scopeIds(calendarSnapshot)
+    const ids = await detailIds(calendarSnapshot)
     check()
     if (requestGeneration !== generation) throw new Error('Recipient store scope changed')
     const details = await (baseline === undefined ? api.reader.prefetch(ids) : api.reader.prefetch(ids, { baseline })).details
@@ -103,23 +116,37 @@ export function createRecipientStoreReader(userName: string) {
     return details
   }
   return {
+    async discover(calendar?: CalendarEvent[], knownEventIds?: readonly number[]) {
+      const requestGeneration = generation
+      const ids = await scopeIds(calendar, knownEventIds)
+      check()
+      if (requestGeneration !== generation) throw new Error('Recipient store scope changed')
+      metadataScope = ids
+    },
+    setDetailTarget(target: string) {
+      if (detailTarget === target) return
+      detailTarget = target
+      ++generation
+      pending = undefined
+    },
     read() { return pending ??= load() },
     async unchangedScope(calendar?: CalendarEvent[], knownEventIds?: readonly number[]) {
-      const ids = await scopeIds(calendar, knownEventIds)
+      const ids = await detailIds(calendar, knownEventIds)
       check()
       return allowed != null && ids.length === allowed.size && ids.every((id) => allowed!.has(id)) ? ids : null
     },
     resume() {
-      if (!active) { api = createRecipientPreview(userName, { includeHistories: false, includeSummaries: false }); pending = undefined; allowed = null; calendarSnapshot = undefined; snapshotBaseline = undefined; active = true }
+      if (!active) { api = createRecipientPreview(userName, { includeHistories: false, includeSummaries: false }); pending = undefined; allowed = null; metadataScope = null; detailTarget = 'full'; calendarSnapshot = undefined; snapshotBaseline = undefined; active = true }
     },
     allowsCard(id: number) { return allowed == null || allowed.has(id) },
     validateCards(cardIds: number[]) {
       check()
       const available = new Set(cardIds)
-      if (allowed && [...allowed].some((id) => !available.has(id))) throw new Error('A requested card is unavailable')
+      const expected = metadataScope ?? (allowed ? [...allowed] : null)
+      if (expected && expected.some((id) => !available.has(id))) throw new Error('A requested card is unavailable')
     },
-    get scoped() { return allowed != null },
-    cardIds() { check(); if (!allowed) throw new Error('Missing recipient card scope'); return [...allowed] },
+    get scoped() { return metadataScope != null || allowed != null },
+    cardIds() { check(); if (metadataScope) return [...metadataScope]; if (!allowed) throw new Error('Missing recipient card scope'); return [...allowed] },
     refresh(calendar?: CalendarEvent[], baseline?: string | null) {
       check()
       generation += 1

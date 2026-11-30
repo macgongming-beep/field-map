@@ -11,6 +11,7 @@ import { useSettingsCalendarScope } from './useSettingsCalendarScope'
 import { personalMapTarget } from '../lib/personalMapRetention'
 
 const state = vi.hoisted(() => ({
+  discover: vi.fn(), detailTarget: vi.fn(), detailRead: vi.fn(),
   recipientDetails: null as Promise<void> | null,
   creationAction: '' as '' | 'created' | 'existing',
   returnRows: [] as Record<string, unknown>[], returnLogs: [] as Record<string, unknown>[],
@@ -35,10 +36,11 @@ const state = vi.hoisted(() => ({
   buildings: [] as unknown[], reads: [] as string[], allowed: [1], changed: vi.fn(), summaries: vi.fn(), cardHold: null as Promise<void> | null, refresh: vi.fn(), unchanged: vi.fn(), recover: vi.fn(), boundaries: vi.fn(),
 }))
 vi.mock('../lib/recipientStore', async importOriginal => ({ ...await importOriginal<typeof import('../lib/recipientStore')>(), createRecipientStoreReader: () => ({
+  discover: state.discover, setDetailTarget: state.detailTarget,
   resume: vi.fn(), dispose: vi.fn(), refresh: state.refresh,
   unchangedScope: state.unchanged,
   validateCards: (ids: number[]) => { if (state.allowed.some((id) => !ids.includes(id))) throw new Error('A requested card is unavailable') },
-  read: async () => { await state.recipientDetails; return { buildings: state.buildings, boundaries: state.allowed.map((card_id) => ({ card_id, points: [{ lat: 1, lng: 1 }, { lat: 2, lng: 1 }, { lat: 2, lng: 2 }] })) } },
+  read: async () => { state.detailRead(); await state.recipientDetails; return { buildings: state.buildings, boundaries: state.allowed.map((card_id) => ({ card_id, points: [{ lat: 1, lng: 1 }, { lat: 2, lng: 1 }, { lat: 2, lng: 2 }] })) } },
   get scoped() { return true }, allowsCard: (id: number) => state.allowed.includes(id),
   cardIds: () => [...state.allowed],
 }) }))
@@ -122,6 +124,10 @@ vi.mock('../lib/supabase', () => ({ supabase: {
 const building: RawBuilding = { id: 10, card_id: 1, name: 'assigned', address: 'test', type: '주택', lat: 1, lng: 1, warning: false, memo: null,
   units: [{ id: 100, building_id: 10, number: '101', status: '미방문', is_chinese: true, memo: null, regular_visits: [] }] }
 beforeEach(() => {
+  vi.stubEnv('VITE_RECIPIENT_BUILDING_DEMAND_ENABLED', 'false')
+  state.discover.mockReset().mockResolvedValue(undefined)
+  state.detailTarget.mockReset(); state.detailRead.mockReset()
+  vi.stubEnv('VITE_RECIPIENT_NAVIGATION_READY_ENABLED', 'false')
   vi.stubEnv('VITE_ROUTE_STARTUP_READY_ENABLED', 'false')
   state.recipientDetails = null
   state.clock.mockReset().mockResolvedValue('2026-10-05T00:00:00Z')
@@ -157,9 +163,287 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks(); vi.restoreAllMocks(); vi.unstubAllEnvs(); localStorage.clear() })
 
+function enableRecipientDemand() {
+  vi.stubEnv('VITE_RECIPIENT_BUILDING_DEMAND_ENABLED', 'true')
+  vi.stubEnv('VITE_RECIPIENT_CARD_SCOPE_ENABLED', 'true')
+  vi.stubEnv('VITE_SCOPED_VISIT_HISTORY_ENABLED', 'true')
+  vi.stubEnv('VITE_ROUTE_STARTUP_READY_ENABLED', 'true')
+  vi.stubEnv('VITE_TERRITORY_REALTIME_ENABLED', 'true')
+  state.summaries.mockResolvedValue([{ id: 1, units: 1, completed: 0, progress: 0 }])
+}
+
+test('demand home loads cards and sessions without buildings, units, boundaries or histories even on recovery', async () => {
+  enableRecipientDemand()
+  const { result } = renderHook(() => useStore(true, 'user', 'Volunteer', undefined, 'Volunteer', undefined, undefined, { scope: 'none', entry: 'home' }))
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(result.current.error).toBeNull()
+  expect(result.current.cards).toHaveLength(1)
+  expect(result.current.buildings).toEqual([])
+  expect(result.current.buildingScopeReady).toBe(true)
+  expect(result.current.fullBuildingReader?.ready).toBe(false)
+  expect(state.discover).toHaveBeenCalled()
+  expect(state.detailRead).not.toHaveBeenCalled()
+  expect(state.reads).not.toContain('visit_histories')
+  expect(result.current.territoryRealtime.checkpoint.baseline).toBeNull()
+  await act(async () => { await result.current.refetchAll(true) })
+  expect(state.detailRead).not.toHaveBeenCalled()
+  expect(state.reads).not.toContain('visit_histories')
+  expect(result.current.territoryRealtime.checkpoint.baseline).toBeNull()
+})
+
+test('demand map waits for its selected details and revalidates cached details on return', async () => {
+  enableRecipientDemand()
+  const { result, rerender } = renderHook(({ scope, entry }) => useStore(true, 'user', 'Volunteer', undefined, 'Volunteer', undefined, undefined, { scope, entry }), { initialProps: { scope: 'none', entry: 'home' } })
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  let release!: () => void
+  state.recipientDetails = new Promise(resolve => { release = resolve })
+  rerender({ scope: 'event:51:', entry: 'map1' })
+  await waitFor(() => expect(state.detailRead).toHaveBeenCalled())
+  expect(state.detailTarget).toHaveBeenLastCalledWith('event:51:')
+  expect(result.current.buildingScopeReady).toBe(false)
+  await act(async () => { release() })
+  await waitFor(() => expect(result.current.buildingScopeReady).toBe(true))
+  expect(result.current.buildings.map(b => b.id)).toEqual([10])
+  const reads = state.detailRead.mock.calls.length
+  rerender({ scope: 'none', entry: 'home2' })
+  expect(result.current.buildingScopeReady).toBe(true)
+  expect(result.current.fullBuildingReader?.ready).toBe(false)
+  state.unchanged.mockResolvedValueOnce([1])
+  rerender({ scope: 'event:51:', entry: 'map2' })
+  await waitFor(() => expect(result.current.buildingScopeReady).toBe(true))
+  expect(state.unchanged).toHaveBeenCalled()
+  expect(state.recover).toHaveBeenCalled()
+  expect(state.detailRead).toHaveBeenCalledTimes(reads)
+})
+
+test('demand map never publishes a failed scope as ready and can retry', async () => {
+  enableRecipientDemand()
+  const { result, rerender } = renderHook(({ scope }) => useStore(true, 'user', 'Volunteer', undefined, 'Volunteer', undefined, undefined, { scope, entry: scope }), { initialProps: { scope: 'none' } })
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  state.discover.mockRejectedValueOnce(new Error('offline'))
+  rerender({ scope: 'event:51:' })
+  await waitFor(() => expect(result.current.buildingReadError).toBe(true))
+  expect(result.current.buildingScopeReady).toBe(false)
+  expect(state.detailRead).not.toHaveBeenCalled()
+  await act(async () => { await result.current.retryBuildingRead() })
+  await waitFor(() => expect(result.current.buildingScopeReady).toBe(true))
+})
+
+test('opening a detail tool explicitly promotes deferred metadata, never on home mount', async () => {
+  enableRecipientDemand()
+  const { result } = renderHook(() => useStore(true, 'user', 'Volunteer', undefined, 'Volunteer', undefined, undefined, { scope: 'none', entry: 'home' }))
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(state.detailRead).not.toHaveBeenCalled()
+  act(() => result.current.requestTerritory?.())
+  await waitFor(() => expect(result.current.fullBuildingReader?.ready).toBe(true))
+  expect(state.detailTarget).toHaveBeenLastCalledWith('full')
+  expect(result.current.buildings).toHaveLength(1)
+})
+
+test.each(['save', 'cancel'])('demand map slow %s still applies authoritative units and other visitors histories', async operation => {
+  enableRecipientDemand()
+  vi.stubEnv('VITE_SCOPED_HISTORY_RECOVERY_ENABLED', 'true')
+  vi.stubEnv('VITE_VISIT_REALTIME_QUEUE_ENABLED', 'true')
+  localStorage.setItem('currentVisitor', 'Volunteer'); localStorage.setItem('auth_token', 'test-token')
+  const { result } = renderHook(() => useStore(true, 'user', 'Volunteer', undefined, 'Volunteer', undefined, undefined, { scope: 'event:51:', entry: 'map' }))
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(result.current.buildingScopeReady).toBe(true)
+  const updated = { ...result.current.buildings[0], units: [{ ...result.current.buildings[0].units[0], status: operation === 'save' ? '부재' : '미방문' }] }
+  const other = { id: 902, unitId: 100, visitor: 'Other person', result: '부재', timeSlot: '오전', visitedAt: '2026-11-30', createdAt: new Date().toISOString() }
+  let release!: () => void
+  state.changed.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve({ buildings: [updated], histories: [other] }) }))
+  let work!: Promise<void>
+  let done = false
+  act(() => { work = (operation === 'save' ? result.current.updateUnitStatus(10, 100, '부재') : result.current.deleteVisitHistory(901, 100)).then(() => { done = true }) })
+  await waitFor(() => expect(state.changed).toHaveBeenCalled())
+  expect(done).toBe(false)
+  await act(async () => { release(); await work })
+  expect(done).toBe(true)
+  expect(result.current.buildings[0].units[0].status).toBe(operation === 'save' ? '부재' : '미방문')
+  expect(result.current.visitHistories.map(history => history.id)).toEqual([902])
+})
+
 const metadataEvent = { id: 7, event_date: '2026-11-18', time: '14:30', title: 'Before',
   assignment_revision: 1, event_participants: [{ user_name: 'Volunteer', role: '신청' }] }
 const calendarResponse = (rows: Record<string, unknown>[]) => Promise.resolve({ data: rows, error: null })
+
+function enableNavigationReadiness() {
+  vi.stubEnv('VITE_ROUTE_STARTUP_READY_ENABLED', 'true')
+  vi.stubEnv('VITE_RECIPIENT_NAVIGATION_READY_ENABLED', 'true')
+  vi.stubEnv('VITE_RECIPIENT_INITIAL_PARALLEL_ENABLED', 'true')
+  vi.stubEnv('VITE_CALENDAR_WINDOW_ENABLED', 'true')
+  vi.stubEnv('VITE_SERVICE_CALENDAR_REUSE_ENABLED', 'true')
+  vi.stubEnv('VITE_CALENDAR_NAVIGATION_REUSE_ENABLED', 'true')
+  vi.stubEnv('VITE_SHARED_READ_FRESHNESS_ENABLED', 'true')
+}
+const initialNavigationScope = 'window:2026-11-16:2026-12-31'
+const navigationMonth = 'window:2026-11-01:2026-11-30'
+
+test.each([navigationMonth, 'service:["Volunteer","2026-11-18",null]'])('priority navigation %s publishes before initial buildings and reuses its complete calendar', async scope => {
+  enableNavigationReadiness()
+  let release!: () => void
+  state.recipientDetails = new Promise(resolve => { release = resolve })
+  const { result, rerender } = renderHook(({ scope }) => useStore(true, 'user', 'Volunteer', scope), { initialProps: { scope: initialNavigationScope } })
+  await waitFor(() => expect(result.current.recipientBaseReady).toBe(true))
+  state.calendarResponses.push(calendarResponse([{ ...metadataEvent,
+    event_participants: [{ user_name: 'Volunteer', role: '신청' }, { user_name: 'Other team', role: '신청' }],
+    event_card_assignments: [{ id: 21, event_id: 7, user_name: 'Other team', card_id: 2 }],
+    event_card_assignment_cards: [{ id: 22, assignment_id: 21, event_id: 7, card_id: 2 }],
+  }]))
+  state.reads = []
+  rerender({ scope })
+  await waitFor(() => expect(result.current.calendarScopeReady).toBe(true))
+  expect(result.current.loading).toBe(true)
+  expect(result.current.buildingScopeReady).toBe(false)
+  expect(result.current.calendarEvents[0].applicants).toEqual(['Volunteer', 'Other team'])
+  expect(result.current.calendarEvents[0].cardAssignments).toEqual(expect.arrayContaining([expect.objectContaining({ userName: 'Other team' })]))
+  const calendarCount = state.reads.filter(table => table === 'calendar_events').length
+  expect(calendarCount).toBe(scope.startsWith('service:') ? 3 : 1)
+  await act(async () => { release() })
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  await waitFor(() => expect(state.refresh).toHaveBeenCalledTimes(2))
+  await act(async () => {})
+  expect(state.reads.filter(table => table === 'calendar_events')).toHaveLength(calendarCount)
+  expect(result.current.calendarEvents[0].applicants).toEqual(['Volunteer', 'Other team'])
+})
+
+test('priority navigation waits for the same calendar only, not earlier territory reconciliation', async () => {
+  enableNavigationReadiness()
+  const { result, rerender } = renderHook(({ scope }) => useStore(true, 'user', 'Volunteer', scope), { initialProps: { scope: initialNavigationScope } })
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  let release!: () => void
+  state.recipientDetails = new Promise(resolve => { release = resolve })
+  state.calendarResponses.push(calendarResponse([metadataEvent]))
+  rerender({ scope: navigationMonth })
+  await waitFor(() => expect(result.current.calendarScopeReady).toBe(true))
+  await waitFor(() => expect(state.refresh).toHaveBeenCalledTimes(2))
+  expect(result.current.territoryScopeReady).toBe(false)
+  expect(result.current.fullBuildingReader!.ready).toBe(false)
+  state.reads = []
+  rerender({ scope: 'service:["Volunteer","2026-11-18",null]' })
+  await waitFor(() => expect(result.current.calendarScopeReady).toBe(true))
+  expect(state.reads.filter(table => table === 'calendar_events')).toHaveLength(3)
+  expect(state.refresh).toHaveBeenCalledTimes(2)
+  await act(async () => release())
+  await waitFor(() => expect(state.refresh).toHaveBeenCalledTimes(3))
+  await waitFor(() => expect(result.current.fullBuildingReader!.ready).toBe(true))
+})
+
+test('priority calendar does not open territory tools after failed reconciliation or during its retry', async () => {
+  enableNavigationReadiness()
+  const { result, rerender } = renderHook(({ scope }) => useStore(true, 'user', 'Volunteer', scope), { initialProps: { scope: initialNavigationScope } })
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  state.failedTable = 'cards'
+  rerender({ scope: navigationMonth })
+  await waitFor(() => expect(result.current.buildingReadError).toBe(true))
+  expect(result.current.calendarScopeReady).toBe(true)
+  expect(result.current.territoryScopeReady).toBe(false)
+  expect(result.current.fullBuildingReader).toMatchObject({ ready: false, error: true })
+  state.failedTable = ''
+  let release!: () => void, retry!: Promise<void>
+  state.recipientDetails = new Promise(resolve => { release = resolve })
+  act(() => { retry = result.current.retryBuildingRead() })
+  await waitFor(() => expect(result.current.fullBuildingReader!.error).toBe(false))
+  expect(result.current.fullBuildingReader!.ready).toBe(false)
+  await act(async () => { release(); await retry })
+  expect(result.current.fullBuildingReader!.ready).toBe(true)
+})
+
+test('skipping an obsolete priority route cannot certify a failed territory reconciliation', async () => {
+  enableNavigationReadiness()
+  const { result, rerender } = renderHook(({ scope }) => useStore(true, 'user', 'Volunteer', scope), { initialProps: { scope: initialNavigationScope } })
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  let reject!: (error: Error) => void
+  state.recipientDetails = new Promise((_, fail) => { reject = fail })
+  rerender({ scope: navigationMonth })
+  await waitFor(() => expect(state.refresh).toHaveBeenCalledTimes(2))
+  rerender({ scope: 'window:2026-10-01:2026-10-31' })
+  await waitFor(() => expect(result.current.calendarScopeReady).toBe(true))
+  rerender({ scope: initialNavigationScope })
+  expect(result.current.calendarScopeReady).toBe(true)
+  await act(async () => reject(new Error('offline')))
+  await waitFor(() => expect(result.current.fullBuildingReader!.error).toBe(true))
+  await act(async () => {})
+  expect(result.current.fullBuildingReader!.ready).toBe(false)
+  expect(result.current.territoryScopeReady).toBe(false)
+})
+
+test.each(['invalidation', 'logout', 'different-route'] as const)('late priority calendar cannot publish after %s', async change => {
+  enableNavigationReadiness()
+  let releaseBuildings!: () => void, releaseCalendar!: (value: { data: Record<string, unknown>[]; error: null }) => void
+  state.recipientDetails = new Promise(resolve => { releaseBuildings = resolve })
+  const { result, rerender } = renderHook(({ scope, enabled }) => useStore(enabled, 'user', 'Volunteer', scope), {
+    initialProps: { scope: initialNavigationScope, enabled: true },
+  })
+  await waitFor(() => expect(result.current.recipientBaseReady).toBe(true))
+  state.calendarResponses.push(new Promise(resolve => { releaseCalendar = resolve }))
+  rerender({ scope: navigationMonth, enabled: true })
+  await waitFor(() => expect(state.calendarResponses).toHaveLength(0))
+  if (change === 'invalidation') act(() => result.current.invalidateCalendarCache())
+  else rerender({ scope: change === 'different-route' ? 'window:2026-10-01:2026-10-31' : navigationMonth, enabled: change !== 'logout' })
+  await act(async () => releaseCalendar({ data: [metadataEvent], error: null }))
+  expect(result.current.calendarEvents.some(event => event.id === 7)).toBe(false)
+  const reads = state.reads.length
+  await act(async () => releaseBuildings())
+  if (change === 'logout') {
+    await act(async () => {})
+    expect(state.reads).toHaveLength(reads)
+  } else await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(result.current.calendarEvents.some(event => event.id === 7)).toBe(false)
+})
+
+test('priority publication cannot let a queued cancellation reuse pre-cancellation assignments', async () => {
+  enableNavigationReadiness()
+  let release!: () => void
+  state.recipientDetails = new Promise(resolve => { release = resolve })
+  const { result, rerender } = renderHook(({ scope }) => useStore(true, 'user', 'Volunteer', scope), { initialProps: { scope: initialNavigationScope } })
+  await waitFor(() => expect(result.current.recipientBaseReady).toBe(true))
+  state.calendarResponses.push(calendarResponse([metadataEvent]))
+  rerender({ scope: navigationMonth })
+  await waitFor(() => expect(result.current.calendarEvents[0]?.id).toBe(7))
+  let cancelled!: Promise<void>
+  act(() => { cancelled = result.current.refetchSlices(['calendar', 'visits'], { triggeredBy: 'mutation:calendar:participant-removal' }) })
+  state.allowed = []; state.buildings = []; state.sessions = []
+  state.reads = []
+  await act(async () => { release(); await cancelled })
+  expect(state.reads.filter(table => table === 'calendar_events').length).toBeGreaterThanOrEqual(2)
+  expect(state.reads).toContain('service_sessions')
+  expect(result.current.calendarEvents).toEqual([])
+  expect(result.current.buildings).toEqual([])
+})
+
+test('disabled priority navigation keeps the old serialized read', async () => {
+  enableNavigationReadiness()
+  vi.stubEnv('VITE_RECIPIENT_NAVIGATION_READY_ENABLED', 'false')
+  let release!: () => void
+  state.recipientDetails = new Promise(resolve => { release = resolve })
+  const { result, rerender } = renderHook(({ scope }) => useStore(true, 'user', 'Volunteer', scope), { initialProps: { scope: initialNavigationScope } })
+  await waitFor(() => expect(result.current.recipientBaseReady).toBe(true))
+  state.reads = []
+  rerender({ scope: navigationMonth })
+  await act(async () => {})
+  expect(result.current.calendarScopeReady).toBe(false)
+  expect(state.reads).not.toContain('calendar_events')
+  await act(async () => release())
+  await waitFor(() => expect(result.current.calendarScopeReady).toBe(true))
+})
+
+test('priority rapid round trips reconcile only the latest navigation, not obsolete requests for that same month', async () => {
+  enableNavigationReadiness()
+  let release!: () => void
+  state.recipientDetails = new Promise(resolve => { release = resolve })
+  const { result, rerender } = renderHook(({ scope }) => useStore(true, 'user', 'Volunteer', scope), { initialProps: { scope: initialNavigationScope } })
+  await waitFor(() => expect(result.current.recipientBaseReady).toBe(true))
+  for (const scope of [navigationMonth, 'service:["Volunteer","2026-11-18",null]', initialNavigationScope, navigationMonth]) {
+    rerender({ scope })
+    await waitFor(() => expect(result.current.calendarScopeReady).toBe(true))
+  }
+  const reads = state.reads.filter(table => table === 'calendar_events').length
+  await act(async () => release())
+  await waitFor(() => expect(result.current.fullBuildingReader!.ready).toBe(true))
+  expect(state.refresh).toHaveBeenCalledTimes(2)
+  expect(state.reads.filter(table => table === 'calendar_events')).toHaveLength(reads)
+})
 
 test.each(['cardId=1', 'informalId=12'])('personal %s map checks scope, keeps store, and does not reload on return', async search => {
   enableScopedHistories()
@@ -834,15 +1118,18 @@ test.each([
 })
 
 test.each([
-  { operation: 'save', demo: 'true' }, { operation: 'cancel', demo: 'true' },
-  { operation: 'save', demo: 'false' }, { operation: 'cancel', demo: 'false' },
-])('dedup $operation demo=$demo waits for post-write read then skips own exact signal but keeps another user change', async ({ operation, demo }) => {
+  { operation: 'save', demo: 'true', demand: false }, { operation: 'cancel', demo: 'true', demand: false },
+  { operation: 'save', demo: 'false', demand: false }, { operation: 'cancel', demo: 'false', demand: false },
+  { operation: 'save', demo: 'true', demand: true }, { operation: 'cancel', demo: 'true', demand: true },
+])('dedup $operation demo=$demo demand=$demand waits for post-write read then skips own exact signal but keeps another user change', async ({ operation, demo, demand }) => {
   enableHistoryRecovery()
+  if (demand) enableRecipientDemand()
   vi.stubEnv('VITE_DEMO_MODE', demo)
   vi.stubEnv('VITE_VISIT_REALTIME_QUEUE_ENABLED', 'true')
   vi.stubEnv('VITE_VISIT_SIGNAL_DEDUP_ENABLED', 'true')
   localStorage.setItem('currentVisitor', 'Volunteer'); localStorage.setItem('auth_token', 'test-token')
-  const { result } = renderHook(() => useStore(true, 'user', 'Volunteer'))
+  const { result } = renderHook(() => useStore(true, 'user', 'Volunteer', undefined, 'Volunteer', undefined, undefined,
+    demand ? { scope: 'event:51:', entry: 'map' } : undefined))
   await waitFor(() => expect(result.current.loading).toBe(false))
   const before = result.current.buildings[0]
   const signal = { building_id: 10, card_id: 1, revision: 1, changed_at: '2026-11-09T10:00:00Z' }

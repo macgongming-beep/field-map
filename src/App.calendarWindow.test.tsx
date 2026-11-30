@@ -81,6 +81,7 @@ function CalendarConsumer() {
   </>
 }
 beforeEach(() => {
+  vi.stubEnv('VITE_RECIPIENT_NAVIGATION_READY_ENABLED', 'false')
   vi.stubEnv('VITE_ROUTE_STARTUP_READY_ENABLED', 'false')
   state.refetchSlices.mockReset().mockResolvedValue(undefined)
   state.syncCreatedUnits.mockReset().mockResolvedValue(undefined)
@@ -95,6 +96,33 @@ beforeEach(() => {
   state.auth.loading = false
   window.localStorage.clear()
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+})
+
+test.each([false, true])('personal settings opens after base, not territory/calendar (desktop=%s)', async desktop => {
+  vi.stubEnv('VITE_ROUTE_STARTUP_READY_ENABLED', 'true')
+  vi.stubEnv('VITE_RECIPIENT_NAVIGATION_READY_ENABLED', 'true')
+  vi.stubEnv('VITE_RECIPIENT_STORE_ENABLED', 'true')
+  vi.stubEnv('VITE_CALENDAR_WINDOW_ENABLED', 'true')
+  state.auth.user = { id: 2, name: 'Volunteer', role: 'user' }
+  vi.stubGlobal('matchMedia', () => ({ matches: desktop, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+  state.storeLoading = true; state.buildingReady = false; state.ready = false
+  const view = render(<MemoryRouter initialEntries={['/settings']}><App /></MemoryRouter>)
+  expect(await screen.findByText('app loading')).toBeTruthy()
+  state.recipientBaseReady = true
+  view.rerender(<MemoryRouter initialEntries={['/settings']}><App /></MemoryRouter>)
+  await screen.findByText(desktop ? 'desktop shell' : 'detail mounted')
+  expect(screen.queryByText('app loading')).toBeNull()
+  expect(screen.queryByText('territory detail')).toBeNull()
+})
+
+test('explicitly disabled settings readiness keeps the original startup wait', async () => {
+  vi.stubEnv('VITE_ROUTE_STARTUP_READY_ENABLED', 'true')
+  vi.stubEnv('VITE_RECIPIENT_STORE_ENABLED', 'true')
+  state.auth.user = { id: 2, name: 'Volunteer', role: 'user' }
+  state.storeLoading = true; state.recipientBaseReady = true; state.buildingReady = false
+  render(<MemoryRouter initialEntries={['/settings']}><App /></MemoryRouter>)
+  expect(await screen.findByText('app loading')).toBeTruthy()
+  expect(screen.queryByText('detail mounted')).toBeNull()
 })
 
 test.each(['cardId=1', 'informalId=2'])('App wires personal map verification and blocks its consumer: %s', async search => {

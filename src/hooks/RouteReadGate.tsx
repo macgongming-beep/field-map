@@ -1,4 +1,4 @@
-import { useContext, type ReactNode } from 'react'
+import { useContext, useEffect, type ReactNode } from 'react'
 import { msg } from '../lib/msg'
 import { RouteReadContext, TerritoryReadContext } from './RouteReadContext'
 
@@ -16,6 +16,8 @@ export function RouteReadGate({ children }: { children: ReactNode }) {
 // view does not. Never render them from a partial snapshot.
 export function TerritoryReadGate({ children, onClose }: { children: ReactNode; onClose?: () => void }) {
   const state = useContext(TerritoryReadContext)
+  const request = state?.request
+  useEffect(() => { request?.() }, [request])
   if (!state || state.ready) return children
   return <div className="mobile-sheet-backdrop" role="presentation" onClick={onClose}>
     <div className="mobile-sheet" role={state.error ? 'alert' : 'status'} style={{ padding: 24 }} onClick={event => event.stopPropagation()}>

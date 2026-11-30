@@ -1,10 +1,35 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { Building, CalendarEvent, InformalAsset, TerritoryCard } from '../types'
 import { DesktopMyService } from './DesktopMyService'
+import { ServiceLabelContext } from '../hooks/useServiceLabels'
+const placeReads = vi.hoisted(() => vi.fn())
+vi.mock('../lib/placeLabels', () => ({ readPlaceLabels: placeReads }))
 
 afterEach(() => {
+  cleanup(); placeReads.mockReset()
   vi.useRealTimers()
+})
+
+test('desktop deferred service preserves restaurant and return-visit map links without unit details', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-11-30T10:00:00+09:00'))
+  localStorage.setItem('feat_returnVisit', '1')
+  placeReads.mockResolvedValue([{ id: 31, cardId: 21, name: 'Restaurant building', address: 'Known address', lat: 0, lng: 0,
+    units: [{ id: 41, number: 'Restaurant unit' }] }])
+  const map = vi.fn(), buildingMap = vi.fn()
+  render(<ServiceLabelContext.Provider value={{ storePlaces: false, revision: 0 }}><DesktopMyService
+    language="en" buildings={[]} cards={[]} currentVisitor="Volunteer" role="user" serviceSessions={[]}
+    calendarEvents={[{ id: 11, date: '2026-11-30', time: '10:00', title: 'Service', applicants: ['Volunteer'], assigned: [], leaders: [], cardAssignments: [] } as unknown as CalendarEvent]}
+    eventRestaurantAssignments={[{ id: 71, eventId: 11, userName: 'Volunteer', buildingId: 31, unitId: 41, assignedBy: '', assignedAt: '', memo: '' }]}
+    returnVisits={[{ id: 81, visitorName: 'Volunteer', nickname: 'Return visit', displayName: 'Return visit', buildingId: 31, unitId: 41, address: '', status: 'active' } as never]}
+    onOpenMap={map} onOpenBuildingMap={buildingMap} onEndServiceSession={vi.fn()}
+  /></ServiceLabelContext.Provider>)
+  expect(await screen.findByText('Restaurant unit')).toBeTruthy()
+  expect(placeReads).toHaveBeenCalledWith([31], [41])
+  fireEvent.click(screen.getByRole('button', { name: '길찾기' }))
+  expect(buildingMap).toHaveBeenCalledWith(31)
+  localStorage.removeItem('feat_returnVisit')
 })
 
 describe('PC 나의 봉사 배정', () => {

@@ -10,6 +10,7 @@ import { getUserReturnVisits } from '../utils/returnVisits'
 import { msg } from '../lib/msg'
 import { useReturnVisitLogDetails } from '../hooks/useReturnVisitLogDetails'
 import { ReturnVisitLogReadStatus } from './ReturnVisitLogReadStatus'
+import { usePlaceLabels } from '../hooks/useServiceLabels'
 
 function assignmentCardIds(assignment?: CalendarEvent['cardAssignments'][number]) {
   if (!assignment) return []
@@ -209,6 +210,11 @@ export function DesktopMyService({
   const showReturnVisits = localStorage.getItem('feat_returnVisit') === '1'
 
   const regularVisitPreview = myReturnVisits.slice(0, 6)
+  const places = usePlaceLabels([
+    ...eventRestaurantAssignments.filter(assignment => assignment.userName === currentVisitor
+      && myTodayAssignments.some(({ event }) => event.id === assignment.eventId)),
+    ...(showReturnVisits ? regularVisitPreview.flatMap(visit => visit.buildingId == null ? [] : [{ buildingId: visit.buildingId, unitId: visit.unitId ?? null }]) : []),
+  ], buildings)
   const hasMoreRegularVisits = myReturnVisits.length > regularVisitPreview.length
 
   const saveRegularLog = async () => {
@@ -318,30 +324,30 @@ export function DesktopMyService({
                                 )
                               })}
                               {myRestaurants.map((assignment) => {
-                                const building = buildings.find((item) => item.id === assignment.buildingId)
-                                if (!building) return null
-                                const unit = assignment.unitId != null
-                                  ? building.units.find((item) => item.id === assignment.unitId)
-                                  : null
-                                const restaurantName = unit?.number || building.name || building.address
+                                const building = places.place(assignment)
+                                const restaurantName = building ? building.unitNumber || building.name || building.address
+                                  : msg(places.error ? '자료를 불러오지 못했습니다.' : '불러오는 중...')
                                 return (
                                   <div className="dms-assigned-card dms-assigned-card--restaurant" key={`restaurant-${assignment.id}`}>
                                     <div>
                                       <strong>{restaurantName}</strong>
-                                      <span>{unit ? (building.name || building.address) : building.address}</span>
+                                      <span>{building ? building.unitNumber ? (building.name || building.address) : building.address : ''}</span>
                                     </div>
                                     <em>{msg('식당')}</em>
                                     <button
+                                      disabled={!building}
                                       onClick={() => {
+                                        if (!building) return
                                         if (building.lat && building.lng) {
                                           const destination = encodeURIComponent(building.name || building.address)
                                           window.open(`https://map.naver.com/p/search/${destination}`, '_blank', 'noopener,noreferrer')
                                         } else {
-                                          onOpenBuildingMap?.(building.id)
+                                          onOpenBuildingMap?.(assignment.buildingId)
                                         }
                                       }}
                                       type="button"
                                     >{msg('길찾기')}</button>
+                                    {!building && places.error && <button type="button" onClick={places.retry}>{msg('다시 시도')}</button>}
                                   </div>
                                 )
                               })}
@@ -399,7 +405,7 @@ export function DesktopMyService({
             ) : (
               <div className="dms-regular-list">
                 {regularVisitPreview.map((rv) => {
-                  const linkedBuilding = buildings.find((building) => building.id === rv.buildingId)
+                  const linkedBuilding = rv.buildingId == null ? undefined : places.place({ buildingId: rv.buildingId, unitId: rv.unitId ?? null })
                   const logs = returnVisitLogs.filter((log) => log.returnVisitId === rv.id)
                   return (
                     <article className="dms-regular-item" key={rv.id}>
@@ -411,6 +417,7 @@ export function DesktopMyService({
                       <div>
                         <button onClick={() => setRegularLogTarget(rv)} type="button">바로 기록</button>
                         {linkedBuilding && <button onClick={() => onOpenMap(linkedBuilding.cardId)} type="button">지도</button>}
+                        {!linkedBuilding && rv.buildingId != null && places.error && <button type="button" onClick={places.retry}>{msg('다시 시도')}</button>}
                       </div>
                     </article>
                   )

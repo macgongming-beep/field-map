@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { routeStartupReadyEnabled } from '../lib/routeStartupReadiness'
+import { recipientNavigationReadyEnabled } from '../lib/recipientNavigationReadiness'
+import { recipientBuildingDemandEnabled, type RecipientBuildingRequest } from '../lib/recipientBuildingDemand'
 import { personalMapRetentionEnabled } from '../lib/personalMapRetention'
 import { usePersonalMapRead } from './usePersonalMapRead'
 import { teamInformalAssignments } from '../utils/teamInformalAssignments'
@@ -198,9 +200,23 @@ async function fetchAllPages<T>(
  * 예전에는 로그인 화면에서도 전부 받았다 (App.tsx 는 인증 판단보다 먼저
  * useStore() 를 호출한다). 실측으로 API 만 약 2.2MB · 47개 요청이었다.
  */
-export function useStore(enabled: boolean = true, role: Role = 'user', recipientUser?: string, requestedCalendarScope?: string, sessionUserName?: string, requestedBuildingDemand?: BuildingDemand, requestedPersonalMap?: { key: string; kind: 'card' | 'informal' }) {
+export function useStore(enabled: boolean = true, role: Role = 'user', recipientUser?: string, requestedCalendarScope?: string, sessionUserName?: string, requestedBuildingDemand?: BuildingDemand, requestedPersonalMap?: { key: string; kind: 'card' | 'informal' }, requestedRecipientBuildings?: RecipientBuildingRequest) {
   const personalMap = role === 'user' && recipientUser && personalMapRetentionEnabled() ? requestedPersonalMap : undefined
   const routeStartupReady = routeStartupReadyEnabled()
+  const recipientNavigationReady = recipientNavigationReadyEnabled()
+  const recipientBuildingDemand = recipientBuildingDemandEnabled(role, Boolean(recipientUser)) && requestedRecipientBuildings !== undefined
+  const [recipientToolEntry, setRecipientToolEntry] = useState<string | null>(null)
+  const recipientBuildingScope = recipientBuildingDemand
+    ? recipientToolEntry === requestedRecipientBuildings.entry ? 'full' : requestedRecipientBuildings.scope : 'full'
+  const recipientBuildingScopeRef = useRef(recipientBuildingScope)
+  recipientBuildingScopeRef.current = recipientBuildingScope
+  const recipientRouteEntry = recipientBuildingDemand ? requestedRecipientBuildings.entry : undefined
+  const requestRecipientBuildings = useCallback(() => {
+    if (recipientRouteEntry) setRecipientToolEntry(recipientRouteEntry)
+  }, [recipientRouteEntry])
+  useEffect(() => {
+    if (recipientToolEntry && recipientToolEntry !== recipientRouteEntry) setRecipientToolEntry(null)
+  }, [recipientToolEntry, recipientRouteEntry])
   const sharedReadFreshness = sharedReadFreshnessEnabled()
   const sharedReadFailureGuard = sharedReadFailureGuardEnabled()
   const sharedReadVersions = useRef({ cards: 0, sessions: 0, resources: 0 }).current
@@ -223,7 +239,9 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
   const calendarScopeFeature = calendarWindowEnabled() && requestedCalendarScope !== undefined
   const calendarScope = calendarScopeFeature ? requestedCalendarScope : 'full'
   // A new date/calendar scope also needs verification, even at the same URL.
-  const personalMapKey = personalMap ? JSON.stringify([personalMap.key, calendarScope]) : undefined
+  const personalMapKey = recipientBuildingDemand
+    ? recipientBuildingScope === 'none' ? undefined : JSON.stringify([recipientRouteEntry, recipientBuildingScope, calendarScope])
+    : personalMap ? JSON.stringify([personalMap.key, calendarScope]) : undefined
   const personalMapEntry = useMemo(() => personalMapKey ? { key: personalMapKey } : undefined, [personalMapKey])
   const personalMapEntryRef = useRef(personalMapEntry)
   personalMapEntryRef.current = personalMapEntry
@@ -253,6 +271,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
   const [recipientBaseReady, setRecipientBaseReady] = useState(false)
   const recipientBaseOwner = useRef<typeof sharedReadOwner | null>(null)
   const [recipientTerritoryLoaded, setRecipientTerritoryLoaded] = useState(false)
+  const [recipientNavigationPending, setRecipientNavigationPending] = useState(0)
   // Bumped on sign-out so a late first-snapshot part can never mark a later session ready.
   const recipientSnapshotSession = useRef(0)
   // 0170: display labels read outside the store follow every later successful territory refresh.
@@ -421,6 +440,22 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
   ]
 
   // 각 slice를 독립적으로 fetch. 페이로드 크기 누적 반환.
+  const publishScopedCalendar = useCallback((scope: string, events: CalendarEvent[], cacheEpoch: number) => {
+    publishCalendarEvents(events)
+    if ((!calendarNavigationReuseEnabled() || cacheEpoch === calendarCacheEpoch.current)
+      && (scope.startsWith('window:') || scope.startsWith('service:'))) {
+      calendarWindows.current.delete(scope)
+      calendarWindows.current.set(scope, { events, at: Date.now() })
+      if (calendarWindows.current.size > 6) calendarWindows.current.delete(calendarWindows.current.keys().next().value!)
+    }
+    const personalScope = parseServiceCalendarScope(scope)
+    recipientCalendarRef.current = serviceCalendarReadReuseEnabled() && recipientUser && personalScope?.user === recipientUser
+      ? events : undefined
+    calendarSnapshotComplete.current = false
+    setLoadedCalendarScope(scope)
+    setCalendarReadError(false)
+  }, [publishCalendarEvents, recipientUser])
+
   const fetchSlice = useCallback(async (slice: Slice, recovery = false, historiesRecovered = false, strictGroups = false, buildingsReady?: Promise<unknown>): Promise<number> => {
     if (sharedReadFreshness && !sharedReadOwner.active) throw new SupersededReadError('Store read disposed')
     let approxBytes = 0
@@ -720,21 +755,9 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
           const events = await withLoadDeadline(readScopedCalendar(scope), 45_000, 'calendar-window')
           measure(events)
           if (scope !== calendarScopeRef.current || version !== calendarReadVersion.current) throw new SupersededReadError('Calendar scope superseded')
-          publishCalendarEvents(events)
-          if ((!calendarNavigationReuseEnabled() || cacheEpoch === calendarCacheEpoch.current)
-            && (scope.startsWith('window:') || scope.startsWith('service:'))) {
-            calendarWindows.current.delete(scope)
-            calendarWindows.current.set(scope, { events, at: Date.now() })
-            if (calendarWindows.current.size > 6) calendarWindows.current.delete(calendarWindows.current.keys().next().value!)
-          }
           // Only this fresh service read covers every personal assignment (past/future),
           // including linked cards. A month window or cached screen cannot prove scope.
-          const personalScope = parseServiceCalendarScope(scope)
-          recipientCalendarRef.current = serviceCalendarReadReuseEnabled() && recipientUser && personalScope?.user === recipientUser
-            ? events : undefined
-          calendarSnapshotComplete.current = false
-          setLoadedCalendarScope(scope)
-          setCalendarReadError(false)
+          publishScopedCalendar(scope, events, cacheEpoch)
           return approxBytes
         }
         const calendarParts = Promise.all([
@@ -943,7 +966,31 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
         return approxBytes
       }
     }
-  }, [recipientReader, recipientUser, role, calendarScopeFeature, sessionUserName, scopedHistories, publishCalendarEvents, historyRecovery, historyCoverage, queuedVisitRefresh, demandBuildings, sharedReadFreshness, sharedReadVersions, sharedReadOwner, sharedReadFailureGuard])
+  }, [recipientReader, recipientUser, role, calendarScopeFeature, sessionUserName, scopedHistories, publishCalendarEvents, publishScopedCalendar, historyRecovery, historyCoverage, queuedVisitRefresh, demandBuildings, sharedReadFreshness, sharedReadVersions, sharedReadOwner, sharedReadFailureGuard])
+
+  type NavigationCalendarProof = { scope: string; epoch: number; version: number }
+  const calendarNavigationRequest = useRef(0)
+  const readNavigationCalendar = useCallback(async (scope: string, request: number): Promise<NavigationCalendarProof | null> => {
+    const epoch = calendarCacheEpoch.current
+    const version = calendarReadVersion.current
+    const generation = sharedReadOwner.generation
+    if (!sharedReadOwner.active || scope === 'full') return null
+    try {
+      const events = await withLoadDeadline(readScopedCalendar(scope), 45_000, 'calendar-window')
+      // This read may overlap territory work, never replace an in-flight calendar
+      // owner or publish across a save, cancellation, account change or new route.
+      if (!sharedReadOwner.active || generation !== sharedReadOwner.generation
+        || request !== calendarNavigationRequest.current
+        || epoch !== calendarCacheEpoch.current || scope !== calendarScopeRef.current
+        || version !== calendarReadVersion.current || calendarReadsPending.current > 0) return null
+      const publishedVersion = ++calendarReadVersion.current
+      publishScopedCalendar(scope, events, epoch)
+      return { scope, epoch, version: publishedVersion }
+    } catch {
+      // The serialized read remains the recovery path, with its existing error UI.
+      return null
+    }
+  }, [publishScopedCalendar, sharedReadOwner])
 
   // 공개 API: 특정 slice만 fetch. 측정 자동 기록.
   // Slice 의존성: cards transform이 buildings 의존 → buildings 먼저 완료해야 함.
@@ -952,7 +999,8 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
   const recipientTerritoryReady = useRef(false)
   const fetchSlices = useCallback((
     slices: Slice[],
-    options?: { triggeredBy?: string; strictGroups?: boolean; updatedEventIds?: number[] },
+    options?: { triggeredBy?: string; strictGroups?: boolean; updatedEventIds?: number[];
+      navigationScope?: string; navigationRequest?: number; navigationRead?: Promise<NavigationCalendarProof | null> },
   ): Promise<void> => {
     // Navigation can reuse recently read months; writes/recovery/manual refresh
     // invalidate every month, including those not currently visible.
@@ -961,11 +1009,22 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
     if (invalidatesCalendar) clearCalendarWindows()
     const trackRefresh = invalidatesCalendar && calendarNavigationReuseEnabled()
     if (trackRefresh) ++calendarRefreshesPending.current
+    const navigationTerritory = Boolean(recipientReader && options?.navigationScope)
+    let navigationTerritoryVerified = false
+    if (navigationTerritory) setRecipientNavigationPending(count => count + 1)
     // The first snapshot is not newer than a label read it raced with; later
     // refreshes (pull, foreground, recovery, writes) are, even when a light tier
     // skipped the buildings/cards bodies. A failed refresh keeps the old labels.
     const refreshesLabels = loadedOnceRef.current && slices.some(slice => slice === 'buildings' || slice === 'cards')
     const track = (promise: Promise<void>) => {
+      if (navigationTerritory) {
+        const complete = (failed: boolean) => {
+          if (!sharedReadOwner.active) return
+          setRecipientNavigationPending(count => count - 1)
+          if (failed || navigationTerritoryVerified) setBuildingReadError(failed)
+        }
+        void promise.then(() => complete(false), () => complete(true))
+      }
       if (refreshesLabels) void promise.then(() => setLabelRevision(value => value + 1), () => {})
       if (trackRefresh) {
         const done = () => { --calendarRefreshesPending.current }
@@ -975,6 +1034,8 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
     }
     if (recipientReader) {
       const work = async () => {
+        if (options?.navigationScope && (!sharedReadOwner.active || options.navigationScope !== calendarScopeRef.current
+          || options.navigationRequest !== calendarNavigationRequest.current)) return
         if (options?.triggeredBy === 'navigation:personal-map' && !sharedReadOwner.active) return
         // 0173: the session this snapshot belongs to, taken before the first await.
         const session = recipientSnapshotSession.current
@@ -988,7 +1049,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
         const requested = new Set(slices)
         // A bounded home calendar cannot authorize personal territory. On the
         // first snapshot its independent discovery need not wait for that read.
-        const parallelInitial = import.meta.env.VITE_RECIPIENT_INITIAL_PARALLEL_ENABLED === 'true'
+        const parallelInitial = !recipientBuildingDemand && import.meta.env.VITE_RECIPIENT_INITIAL_PARALLEL_ENABLED === 'true'
           && !loadedOnceRef.current && calendarScopeFeature && calendarScopeRef.current.startsWith('window:')
           && (options?.triggeredBy === 'fetchAll' || options?.triggeredBy === 'initial:calendar-scope-retry')
           && ['calendar', 'buildings', 'cards', 'visits'].every(slice => requested.has(slice as Slice))
@@ -1029,7 +1090,13 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
         let freshEventIds: number[] | undefined
         if (requested.has('calendar')) {
           const previous = calendarEventsRef.current
-          await fetchSlice('calendar')
+          const navigation = await options?.navigationRead
+          if (options?.navigationScope && (!sharedReadOwner.active || options.navigationScope !== calendarScopeRef.current
+            || options.navigationRequest !== calendarNavigationRequest.current)) return
+          const canReuseNavigation = navigation && navigation.scope === calendarScopeRef.current
+            && navigation.epoch === calendarCacheEpoch.current && navigation.version === calendarReadVersion.current
+            && sharedReadOwner.active && calendarReadsPending.current === 0
+          if (!canReuseNavigation) await fetchSlice('calendar')
           freshCalendar = recipientCalendarRef.current
           if (import.meta.env.VITE_RECIPIENT_DISCOVERY_REUSE_ENABLED === 'true') {
             freshEventIds = calendarEventsRef.current.map(event => event.id)
@@ -1040,11 +1107,33 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
             return
           }
         }
+        if (recipientBuildingDemand) {
+          // Metadata is complete independently of detailed places. URL IDs only
+          // narrow server-verified assignments; they never grant another card.
+          if (refreshTerritory || !recipientReader.scoped) await recipientReader.discover(freshCalendar, freshEventIds)
+          if (recipientBuildingScopeRef.current === 'none') {
+            for (const slice of ['buildings', 'cardBoundaries', 'visitHistories'] as const) requested.delete(slice)
+            if (requested.delete('visits')) requested.add('serviceSessions')
+            if (refreshTerritory) requested.add('cards')
+            await readSnapshotParts([...requested].map(slice => fetchSlice(slice, false, false, options?.strictGroups)))
+            if (!sharedReadOwner.active || session !== recipientSnapshotSession.current) throw new SupersededReadError('Recipient metadata disposed')
+            recipientBaseOwner.current = sharedReadOwner
+            setRecipientBaseReady(true)
+            // Writes/realtime invalidate the cached detail proof, not trigger an
+            // eager download while no place consumer is open.
+            if (!options?.triggeredBy?.startsWith('navigation:')) {
+              historyCoverage.invalidate()
+              territoryCheckpoint.baseline = null
+            }
+            return
+          }
+          recipientReader.setDetailTarget(recipientBuildingScopeRef.current)
+        }
         // Reassignment can add/remove units even when no visit was written.
         if (scopedHistories && refreshTerritory && !requested.has('visits')) requested.add('visitHistories')
         if (refreshTerritory) for (const slice of ['buildings', 'cards', 'cardBoundaries'] as const) requested.add(slice)
         const recovery = options?.triggeredBy === 'foreground' || options?.triggeredBy?.startsWith('realtime:')
-          || (personalMapRetentionEnabled() && options?.triggeredBy === 'navigation:personal-map')
+          || ((personalMapRetentionEnabled() || recipientBuildingDemand) && options?.triggeredBy === 'navigation:personal-map')
         const navigationRecovery = (import.meta.env.VITE_CALENDAR_NAVIGATION_RECOVERY_ENABLED ?? import.meta.env.VITE_DEMO_MODE) === 'true' && historyRecovery
           && options?.triggeredBy === 'navigation:calendar'
         if (refreshTerritory && (recovery || navigationRecovery) && import.meta.env.VITE_TERRITORY_REALTIME_ENABLED === 'true'
@@ -1069,6 +1158,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
                 && historyCoverage.canReuse(historyScope(buildingsRef.current))
               await Promise.all([...requested].map((slice) => fetchSlice(slice, false, reuseHistories, options?.strictGroups)))
               recipientTerritoryReady.current = true
+              navigationTerritoryVerified = true
               return
             }
           } catch {
@@ -1118,6 +1208,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
           territoryCheckpoint.applied.clear()
         }
         if (refreshTerritory) recipientTerritoryReady.current = true
+        navigationTerritoryVerified = true
       }
       const next = recipientQueue.current.catch(() => {}).then(work)
       recipientQueue.current = next
@@ -1230,7 +1321,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
       void promise.then(clear, clear)
     }
     return track(promise)
-  }, [fetchSlice, territoryCheckpoint, recoveryReads, recipientReader, scopedHistories, clearCalendarWindows, historyRecovery, historyCoverage, demandBuildings, calendarScopeFeature, sharedReadOwner])
+  }, [fetchSlice, territoryCheckpoint, recoveryReads, recipientReader, scopedHistories, clearCalendarWindows, historyRecovery, historyCoverage, demandBuildings, calendarScopeFeature, sharedReadOwner, recipientBuildingDemand])
 
   // 기존 fetchAll: 모든 slice + auto_close 부수효과 유지 (100% 후방호환)
   const fetchAll = useCallback(async (recovery = false) => {
@@ -1271,7 +1362,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
       loadedOnceRef.current = true
       if (recipientReader && fetchSession === recipientSnapshotSession.current) {
         if (initialMap) setInitialPersonalMapEntry(initialMap)
-        setRecipientTerritoryLoaded(true)
+        if (!recipientBuildingDemand || recipientBuildingScopeRef.current !== 'none') setRecipientTerritoryLoaded(true)
         if (routeStartupReady) setBuildingReadError(false)
       }
     } catch (error) {
@@ -1310,6 +1401,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
       recipientBaseOwner.current = null
       setRecipientBaseReady(false)
       setRecipientTerritoryLoaded(false)
+      setRecipientNavigationPending(0)
       territoryCheckpoint.baseline = null
       territoryCheckpoint.buildingsThrough = null
       territoryCheckpoint.cards.clear()
@@ -1683,6 +1775,8 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
   const retryBuildingRead = useCallback(async () => {
     if (routeStartupReady && recipientReader && !sharedReadOwner.active) throw new SupersededReadError('Territory retry disposed')
     if (buildingDemandRead.current) return buildingDemandRead.current
+    const trackRecipientRetry = recipientNavigationReady && Boolean(recipientReader)
+    if (trackRecipientRetry) setRecipientNavigationPending(count => count + 1)
     setBuildingReadError(false)
     const work = (async () => {
       try {
@@ -1710,8 +1804,11 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
       }
     })()
     buildingDemandRead.current = work
-    try { await work } finally { if (buildingDemandRead.current === work) buildingDemandRead.current = null }
-  }, [fetchSlices, fetchAll, routeStartupReady, recipientReader, sharedReadOwner])
+    try { await work } finally {
+      if (buildingDemandRead.current === work) buildingDemandRead.current = null
+      if (trackRecipientRetry && sharedReadOwner.active) setRecipientNavigationPending(count => count - 1)
+    }
+  }, [fetchSlices, fetchAll, routeStartupReady, recipientReader, sharedReadOwner, recipientNavigationReady])
   useEffect(() => {
     if (!enabled || !demandBuildings || loading || !loadedOnceRef.current || buildingReadError) return
     if (loadedBuildingMode != null && buildingDemandRank[loadedBuildingMode] >= buildingDemandRank[buildingMode]) return
@@ -1720,12 +1817,14 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
   const previousCalendarScope = useRef(calendarScope)
   const readPersonalMap = useCallback(() => withLoadDeadline(fetchSlices(
     // Even card maps consume restaurant assignments and informal search results.
-    ['calendar', 'serviceSessions', 'resources'],
+    recipientBuildingDemand ? ['calendar', 'buildings', 'cards', 'visits', 'cardBoundaries', 'resources'] : ['calendar', 'serviceSessions', 'resources'],
     { triggeredBy: 'navigation:personal-map' },
-  )), [fetchSlices])
+  )), [fetchSlices, recipientBuildingDemand])
   const personalMapRead = usePersonalMapRead(personalMapKey, enabled,
     !loading && loadedOnceRef.current, readPersonalMap,
     personalMapEntry !== undefined && personalMapEntry === initialPersonalMapEntry)
+  const retryPersonalMap = personalMapRead.retry
+  const retryRecipientDetails = useCallback(async () => { retryPersonalMap() }, [retryPersonalMap])
   const calendarCacheIdentity = useRef({ role, recipientUser })
   // Read-only display selection: avoid unmounting the entire app for one render
   // before the navigation effect publishes an already-complete cached snapshot.
@@ -1741,9 +1840,10 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
   useEffect(() => {
     const changed = previousCalendarScope.current !== calendarScope
     previousCalendarScope.current = calendarScope
+    if (changed) ++calendarNavigationRequest.current
     if (!enabled) { clearCalendarWindows(); return }
     // The map entry owns a fresh calendar + scope check, even on a cache hit.
-    if (personalMap) return
+    if (personalMap || (recipientBuildingDemand && recipientBuildingScope !== 'none')) return
     if (!changed) return
     const cached = calendarNavigationReuseEnabled() && calendarRefreshesPending.current > 0
       ? undefined : readCalendarNavigationCache(calendarWindows.current, calendarScope)
@@ -1756,8 +1856,13 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
       setCalendarReadError(false)
       return
     }
-    void fetchSlices(['calendar'], { triggeredBy: 'navigation:calendar' }).catch(() => { /* calendar gate exposes retry */ })
-  }, [calendarScope, enabled, fetchSlices, clearCalendarWindows, publishCalendarEvents, personalMap])
+    const priority = recipientNavigationReady && role === 'user' && recipientReader && calendarScope !== 'full'
+    const navigationRequest = calendarNavigationRequest.current
+    const navigationRead = priority ? readNavigationCalendar(calendarScope, navigationRequest) : undefined
+    void fetchSlices(['calendar'], { triggeredBy: 'navigation:calendar',
+      ...(priority ? { navigationScope: calendarScope, navigationRequest, navigationRead } : {}),
+    }).catch(() => { /* calendar gate exposes retry */ })
+  }, [calendarScope, enabled, fetchSlices, clearCalendarWindows, publishCalendarEvents, personalMap, recipientNavigationReady, role, recipientReader, readNavigationCalendar, recipientBuildingDemand, recipientBuildingScope])
   const refreshCalendarParticipants = useCallback((eventIds: number[] | null): Promise<void> => {
     clearCalendarWindows()
     if (eventIds === null) dirtyParticipantIds.current = null
@@ -2070,20 +2175,26 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
     return true
   }
 
+  const recipientDetailsReady = (recipientBuildingDemand ? recipientBuildingScope !== 'none' && personalMapRead.ready : recipientTerritoryLoaded) && recipientNavigationPending === 0
+    && !(recipientNavigationReady && buildingReadError)
   const recipientFullReader = useMemo(() => ({
-    ready: recipientTerritoryLoaded, mapReady: recipientTerritoryLoaded, error: routeStartupReady && buildingReadError,
+    ready: recipientDetailsReady, mapReady: recipientDetailsReady, error: (routeStartupReady && buildingReadError) || (recipientBuildingDemand && personalMapRead.error),
     // The first snapshot is already loading every personal slice; there is nothing more to ask for.
-    request: () => {}, requestMap: () => {},
-    retry: routeStartupReady ? retryBuildingRead : () => fetchAll(),
-  }), [recipientTerritoryLoaded, fetchAll, routeStartupReady, buildingReadError, retryBuildingRead])
+    request: recipientBuildingDemand ? requestRecipientBuildings : () => {}, requestMap: recipientBuildingDemand ? requestRecipientBuildings : () => {},
+    retry: recipientBuildingDemand ? retryRecipientDetails : routeStartupReady ? retryBuildingRead : () => fetchAll(),
+  }), [recipientDetailsReady, fetchAll, routeStartupReady, buildingReadError, retryBuildingRead, recipientBuildingDemand, requestRecipientBuildings, personalMapRead.error, retryRecipientDetails])
   // Calendar/zone tiers carry placeholder coordinates; only map/full (or eager) buildings are real places.
-  const storePlaces = !demandBuildings || (loadedBuildingMode != null && buildingDemandRank[loadedBuildingMode] >= buildingDemandRank.map)
+  const storePlaces = recipientBuildingDemand ? recipientDetailsReady : !demandBuildings || (loadedBuildingMode != null && buildingDemandRank[loadedBuildingMode] >= buildingDemandRank.map)
   const serviceLabelSource = useMemo(() => ({ revision: labelRevision, storePlaces }), [labelRevision, storePlaces])
 
   return {
     // Local editor promotion must not unmount its parent calendar and lose its open state.
-    buildingScopeReady: recipientReader ? recipientTerritoryLoaded
+    buildingScopeReady: recipientReader ? recipientBuildingDemand ? requestedRecipientBuildings.scope === 'none' || recipientDetailsReady : recipientTerritoryLoaded
       : !demandBuildings || (loadedBuildingMode != null && buildingDemandRank[loadedBuildingMode] >= buildingDemandRank[routeBuildingMode]),
+    // Display calendars may finish first; detail/edit consumers still wait for
+    // the complete recipient scope, including revocations and cancelled teams.
+    territoryScopeReady: recipientReader ? recipientDetailsReady : undefined,
+    requestTerritory: recipientBuildingDemand ? requestRecipientBuildings : undefined,
     recipientBaseReady: Boolean(recipientReader) && recipientBaseReady,
     // 0173: a volunteer's 나의 봉사 can open before personal territory; its tools wait here.
     fullBuildingReader: recipientReader ? recipientFullReader : demandBuildings ? {
@@ -2093,13 +2204,13 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
       requestMap: requestMapBuildings,
     } : null,
     serviceLabelSource,
-    buildingReadError,
-    retryBuildingRead,
+    buildingReadError: buildingReadError || (recipientBuildingDemand && personalMapRead.error),
+    retryBuildingRead: recipientBuildingDemand ? retryRecipientDetails : retryBuildingRead,
     buildingDetailReader,
     territoryRealtime,
     refetchAll: fetchAll,
     refetchSlices: fetchSlices,
-    personalMapRead,
+    personalMapRead: recipientBuildingDemand && requestedRecipientBuildings.scope === 'none' ? undefined : personalMapRead,
     invalidateCalendarCache: clearCalendarWindows,
     refreshCalendarParticipants,
     applyPlaceDeletionSignal,

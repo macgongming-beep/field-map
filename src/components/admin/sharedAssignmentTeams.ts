@@ -21,6 +21,7 @@ export function buildSharedAssignmentTeams(
   informalAssignments: EventInformalAssignment[] = [],
   buildings: Building[] = [],
   restaurantAssignments: EventRestaurantAssignment[] = [],
+  restaurantLabel?: (assignment: EventRestaurantAssignment) => string | null,
 ) {
   const cardNameById = new Map(cards.map((card) => [card.id, card.name]))
   const assetNameById = new Map(informalAssets.map((a) => [a.id, a.name]))
@@ -50,6 +51,7 @@ export function buildSharedAssignmentTeams(
     const restaurantNames = restaurantAssignments
       .filter((assignment) => assignment.eventId === event.id && mine.has(assignment.userName))
       .map((assignment) => {
+        if (restaurantLabel) return restaurantLabel(assignment)
         const building = buildingById.get(assignment.buildingId)
         if (!building) return null
         const unit = assignment.unitId == null

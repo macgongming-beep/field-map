@@ -73,6 +73,50 @@ beforeEach(() => {
   state.prefetch.mockImplementation((ids: number[]) => ({ details: Promise.resolve({ buildings: ids.map((card_id) => ({ card_id })), boundaries: [], histories: [], baseline: null }) }))
 })
 
+test('metadata discovery never starts place details; assignment map retains all own shared cards only', async () => {
+  const events = [{ id: 51, cardAssignments: [
+    { userName: 'me', assignedCardIds: [1, 2] }, { userName: 'teammate', assignedCardIds: [1, 2] },
+    { userName: 'other-team', assignedCardIds: [3] },
+  ] }, { id: 52, cardAssignments: [{ userName: 'me', assignedCardIds: [4] }] }] as CalendarEvent[]
+  const original = JSON.stringify(events)
+  state.assignments.mockResolvedValue(events)
+  state.rows.card_assignments = [{ card_id: 5, user_name: 'me' }]
+  const reader = createRecipientStoreReader('me')
+  await reader.discover(events)
+  expect(state.prefetch).not.toHaveBeenCalled()
+  expect(reader.cardIds()).toEqual([1, 2, 4, 5])
+  reader.setDetailTarget('event:51:')
+  reader.refresh(events)
+  await reader.read()
+  expect(state.prefetch).toHaveBeenLastCalledWith([1, 2])
+  expect(reader.allowsCard(3)).toBe(false)
+  expect(reader.allowsCard(4)).toBe(false)
+  expect(reader.cardIds()).toEqual([1, 2, 4, 5])
+  expect(JSON.stringify(events)).toBe(original)
+  expect(await reader.unchangedScope(events)).toEqual([1, 2])
+  reader.setDetailTarget('event:51:3')
+  reader.refresh(events)
+  await reader.read()
+  expect(state.prefetch).toHaveBeenLastCalledWith([])
+})
+
+test('a cancellation or replacement cannot reuse the old map; other teams stay in calendar', async () => {
+  const reader = createRecipientStoreReader('me')
+  reader.setDetailTarget('event:51:')
+  const before = [{ id: 51, cardAssignments: [{ userName: 'me', assignedCardIds: [1] }, { userName: 'other', assignedCardIds: [2] }] }] as CalendarEvent[]
+  reader.refresh(before)
+  await reader.read()
+  for (const ids of [[3], []]) {
+    const after = [{ ...before[0], cardAssignments: [{ userName: 'me', assignedCardIds: ids }, before[0].cardAssignments[1]] }] as CalendarEvent[]
+    expect(await reader.unchangedScope(after)).toBeNull()
+    reader.refresh(after)
+    await reader.read()
+    expect(state.prefetch).toHaveBeenLastCalledWith(ids)
+    expect(reader.allowsCard(1)).toBe(false)
+    expect(after[0].cardAssignments[1].assignedCardIds).toEqual([2])
+  }
+})
+
 test.each(['2026-11-20T00:00:00.000Z', null])('explicit opt-in passes baseline %s only to its own snapshot with demo off', async (baseline) => {
   vi.stubEnv('VITE_RECIPIENT_DISCOVERY_REUSE_ENABLED', 'true')
   state.rows.card_assignments = [{ card_id: 1, user_name: 'me' }]

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { usePlaceLabels } from '../hooks/useServiceLabels'
 import { CalendarReadGate } from '../hooks/CalendarReadGate'
 import { MeetingEditor } from '../features/meetingNotes/MeetingEditor'
 import { askNotifyOnEventEdit } from '../lib/askNotify'
@@ -1008,9 +1009,14 @@ function SharedAssignmentTeams({ event, cards, informalAssets = [], eventInforma
   eventRestaurantAssignments?: EventRestaurantAssignment[]
 }) {
   const names = useSharedCardNames(event, cards)
+  const places = usePlaceLabels(event.assignmentStatus === 'shared'
+    ? eventRestaurantAssignments.filter(assignment => assignment.eventId === event.id) : [], buildings)
   if (event.assignmentStatus !== 'shared') return null
 
-  const teams = buildSharedAssignmentTeams(event, names.cards, informalAssets, eventInformalAssignments, buildings, eventRestaurantAssignments)
+  const teams = buildSharedAssignmentTeams(event, names.cards, informalAssets, eventInformalAssignments, buildings, eventRestaurantAssignments, assignment => {
+    const place = places.place(assignment)
+    return place ? place.unitNumber || place.name || place.address : msg(places.error ? '자료를 불러오지 못했습니다.' : '불러오는 중...')
+  })
   if (teams.length === 0) return null
 
   return (
@@ -1019,6 +1025,7 @@ function SharedAssignmentTeams({ event, cards, informalAssets = [], eventInforma
         <h3>확정된 팀</h3>
       </div>
       <CardDirectoryReadStatus {...names} />
+      {places.error && <button type="button" onClick={places.retry}>{msg('다시 시도')}</button>}
       <div className="shared-assignment-list">
         {teams.map((team) => {
           const primaryCard = team.cardNames[0] ?? '카드 미배정'
