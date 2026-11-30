@@ -205,6 +205,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
   const routeStartupReady = routeStartupReadyEnabled()
   const recipientNavigationReady = recipientNavigationReadyEnabled()
   const recipientBuildingDemand = recipientBuildingDemandEnabled(role, Boolean(recipientUser)) && requestedRecipientBuildings !== undefined
+  const recipientMapVerifyReuse = recipientBuildingDemand && import.meta.env.VITE_RECIPIENT_MAP_VERIFY_REUSE_ENABLED === 'true'
   const [recipientToolEntry, setRecipientToolEntry] = useState<string | null>(null)
   const recipientBuildingScope = recipientBuildingDemand
     ? recipientToolEntry === requestedRecipientBuildings.entry ? 'full' : requestedRecipientBuildings.scope : 'full'
@@ -1044,7 +1045,10 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
           && recipientReader.scoped && slices.length === 1 && slices[0] === 'calendar'
           && options?.triggeredBy === 'realtime:calendar'
         if (refreshTerritory) recipientTerritoryReady.current = false
-        const baseline = slices.includes('visits')
+        const reuseMapVerification = recipientMapVerifyReuse && options?.triggeredBy === 'navigation:personal-map'
+        // Recovery has its own watermark. A new snapshot needs one only after
+        // scope verification, immediately before reading the building bodies.
+        let baseline = !reuseMapVerification && slices.includes('visits')
           ? await fetchTerritoryClock().catch(() => null) : null
         const requested = new Set(slices)
         // A bounded home calendar cannot authorize personal territory. On the
@@ -1098,6 +1102,11 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
             && sharedReadOwner.active && calendarReadsPending.current === 0
           if (!canReuseNavigation) await fetchSlice('calendar')
           freshCalendar = recipientCalendarRef.current
+          if (reuseMapVerification && parseServiceCalendarScope(calendarScopeRef.current)?.user === recipientUser) {
+            // Only the successful read above, never the display/month cache, is
+            // complete enough to prove every personal assignment and revocation.
+            freshCalendar = calendarEventsRef.current
+          }
           if (import.meta.env.VITE_RECIPIENT_DISCOVERY_REUSE_ENABLED === 'true') {
             freshEventIds = calendarEventsRef.current.map(event => event.id)
           }
@@ -1188,6 +1197,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
         try {
           // Calendar changes include unassignment/cancellation, not only newly granted cards.
           if (refreshTerritory) {
+            if (reuseMapVerification && slices.includes('visits')) baseline = await fetchTerritoryClock().catch(() => null)
             recipientReader.refresh(freshCalendar)
             const buildingsRead = fetchSlice('buildings')
             started.push(buildingsRead)
@@ -1321,7 +1331,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
       void promise.then(clear, clear)
     }
     return track(promise)
-  }, [fetchSlice, territoryCheckpoint, recoveryReads, recipientReader, scopedHistories, clearCalendarWindows, historyRecovery, historyCoverage, demandBuildings, calendarScopeFeature, sharedReadOwner, recipientBuildingDemand])
+  }, [fetchSlice, territoryCheckpoint, recoveryReads, recipientReader, scopedHistories, clearCalendarWindows, historyRecovery, historyCoverage, demandBuildings, calendarScopeFeature, sharedReadOwner, recipientBuildingDemand, recipientMapVerifyReuse, recipientUser])
 
   // 기존 fetchAll: 모든 slice + auto_close 부수효과 유지 (100% 후방호환)
   const fetchAll = useCallback(async (recovery = false) => {

@@ -124,6 +124,7 @@ vi.mock('../lib/supabase', () => ({ supabase: {
 const building: RawBuilding = { id: 10, card_id: 1, name: 'assigned', address: 'test', type: '주택', lat: 1, lng: 1, warning: false, memo: null,
   units: [{ id: 100, building_id: 10, number: '101', status: '미방문', is_chinese: true, memo: null, regular_visits: [] }] }
 beforeEach(() => {
+  vi.stubEnv('VITE_RECIPIENT_MAP_VERIFY_REUSE_ENABLED', 'false')
   vi.stubEnv('VITE_RECIPIENT_BUILDING_DEMAND_ENABLED', 'false')
   state.discover.mockReset().mockResolvedValue(undefined)
   state.detailTarget.mockReset(); state.detailRead.mockReset()
@@ -266,6 +267,68 @@ test.each(['save', 'cancel'])('demand map slow %s still applies authoritative un
 const metadataEvent = { id: 7, event_date: '2026-11-18', time: '14:30', title: 'Before',
   assignment_revision: 1, event_participants: [{ user_name: 'Volunteer', role: '신청' }] }
 const calendarResponse = (rows: Record<string, unknown>[]) => Promise.resolve({ data: rows, error: null })
+
+test.each(['true', 'false'])('map verification reuse=%s consumes only the new complete calendar and still waits for revocation checks', async flag => {
+  enableRecipientDemand()
+  vi.stubEnv('VITE_CALENDAR_WINDOW_ENABLED', 'true')
+  vi.stubEnv('VITE_SERVICE_CALENDAR_REUSE_ENABLED', 'false')
+  vi.stubEnv('VITE_RECIPIENT_MAP_VERIFY_REUSE_ENABLED', flag)
+  const scope = 'service:["Volunteer","2026-11-18",51]'
+  const { result, rerender } = renderHook(({ target, entry }) => useStore(true, 'user', 'Volunteer', scope, 'Volunteer', undefined, undefined,
+    { scope: target, entry }), { initialProps: { target: 'none', entry: 'home' } })
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  rerender({ target: 'event:51:', entry: 'first' })
+  await waitFor(() => expect(result.current.buildingScopeReady).toBe(true))
+  rerender({ target: 'none', entry: 'home2' })
+  state.discover.mockClear(); state.unchanged.mockClear(); state.clock.mockClear()
+  let release!: () => void
+  const event = { ...metadataEvent, id: 51,
+    event_participants: [{ user_name: 'Other team', role: '신청' }],
+    event_card_assignments: [{ id: 31, event_id: 51, user_name: 'Other team', card_id: 2 }],
+    event_card_assignment_cards: [] }
+  state.calendarResponses.push(calendarResponse([]), calendarResponse([]), calendarResponse([]),
+    new Promise(resolve => { release = () => resolve({ data: [event], error: null }) }))
+  let confirm!: () => void
+  state.unchanged.mockImplementationOnce(() => new Promise(resolve => { confirm = () => resolve(null) }))
+  state.buildings = [] // the verified new snapshot has no remaining personal assignment
+  rerender({ target: 'event:51:', entry: 'return' })
+  await waitFor(() => expect(state.calendarResponses).toHaveLength(0))
+  expect(result.current.buildingScopeReady).toBe(false)
+  expect(state.discover).not.toHaveBeenCalled()
+  await act(async () => release())
+  await waitFor(() => expect(state.unchanged).toHaveBeenCalled())
+  const expected = flag === 'true' ? result.current.calendarEvents : undefined
+  expect(state.discover).toHaveBeenLastCalledWith(expected, undefined)
+  expect(state.unchanged).toHaveBeenLastCalledWith(expected)
+  expect(result.current.calendarEvents[0].applicants).toEqual(['Other team'])
+  expect(result.current.buildingScopeReady).toBe(false)
+  expect(state.clock).toHaveBeenCalledTimes(flag === 'true' ? 0 : 1)
+  await act(async () => confirm())
+  await waitFor(() => expect(result.current.buildingScopeReady).toBe(true))
+  expect(result.current.buildings).toEqual([])
+  expect(state.clock).toHaveBeenCalledTimes(1) // fresh fallback watermark, not omitted
+  expect(state.clock.mock.invocationCallOrder.at(-1)).toBeLessThan(state.detailRead.mock.invocationCallOrder.at(-1)!)
+})
+
+test('map verification cannot treat a month as complete; unchanged recovery needs no redundant snapshot clock', async () => {
+  enableRecipientDemand()
+  vi.stubEnv('VITE_CALENDAR_WINDOW_ENABLED', 'true')
+  vi.stubEnv('VITE_SERVICE_CALENDAR_REUSE_ENABLED', 'false')
+  vi.stubEnv('VITE_RECIPIENT_MAP_VERIFY_REUSE_ENABLED', 'true')
+  const { result, rerender } = renderHook(({ target, entry }) => useStore(true, 'user', 'Volunteer', 'window:2026-11-01:2026-11-30', 'Volunteer', undefined, undefined,
+    { scope: target, entry }), { initialProps: { target: 'none', entry: 'home' } })
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  rerender({ target: 'event:51:', entry: 'first' })
+  await waitFor(() => expect(result.current.buildingScopeReady).toBe(true))
+  rerender({ target: 'none', entry: 'home2' })
+  state.unchanged.mockResolvedValueOnce([1]); state.clock.mockClear(); state.detailRead.mockClear()
+  rerender({ target: 'event:51:', entry: 'return' })
+  await waitFor(() => expect(result.current.buildingScopeReady).toBe(true))
+  expect(state.unchanged).toHaveBeenLastCalledWith(undefined)
+  expect(state.recover).toHaveBeenCalled()
+  expect(state.clock).not.toHaveBeenCalled() // recovery still owns its separate watermark
+  expect(state.detailRead).not.toHaveBeenCalled()
+})
 
 function enableNavigationReadiness() {
   vi.stubEnv('VITE_ROUTE_STARTUP_READY_ENABLED', 'true')
