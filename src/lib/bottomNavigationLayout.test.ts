@@ -5,21 +5,20 @@ describe('bottom navigation viewport anchor', () => {
   const css = readFileSync('src/App.css', 'utf8')
   const nav = css.match(/\.bottom-nav\s*\{([^}]+)\}/)![1]
 
-  test('anchors from the viewport top, not the iOS bottom-fixed edge', () => {
+  test('keeps the original fixed fallback without obsolete viewport translation', () => {
     expect(nav).toMatch(/position:\s*fixed/)
-    expect(nav).toContain('top: calc(100dvh / var(--app-zoom, 1))')
-    expect(nav).toMatch(/bottom:\s*auto/)
-    expect(nav).toContain('translate: 0 var(--bottom-nav-offset, -100%)')
+    expect(nav).toMatch(/bottom:\s*0/)
+    expect(nav).not.toMatch(/^\s*(top|translate):/m)
+    expect(css).not.toContain('--bottom-nav-offset')
   })
 
   test('keeps the safe area and independent tablet centering', () => {
-    expect(nav).toContain('--bottom-nav-inset: var(--safe-bottom, 0px)')
-    expect(nav).toContain('calc(var(--bottom-nav-inset) / var(--app-zoom, 1))')
+    expect(nav).toContain('calc(var(--safe-bottom, 0px) / var(--app-zoom, 1))')
     expect(css).toMatch(/\.bottom-nav\s*\{[^}]*width: 460px;[^}]*transform: translateX\(-50%\)/)
   })
 
-  test('caps only the installed-app inset without removing its gesture space', () => {
-    expect(css).toMatch(/@media \(display-mode: standalone\)\s*\{\s*\.bottom-nav\s*\{[^}]*--bottom-nav-inset: min\(var\(--safe-bottom, 0px\), 34px\)/)
+  test('preserves native gesture space rather than capping it at a guessed size', () => {
+    expect(css).not.toContain('--bottom-nav-inset')
     expect(nav).not.toContain('34px')
   })
 

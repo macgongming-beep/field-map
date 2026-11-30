@@ -2,7 +2,11 @@
 
 - Date: 2026-11-30
 - Scope: demo mobile tab shell in standalone display mode only; CSS only.
-- Status: demo deployed after measured-geometry tests; physical confirmation pending.
+- Status: demo deployed; user subsequently confirmed the installed iPhone layout is fixed.
+
+Follow-up: [0201](0201-bottom-navigation-cleanup.md) removes obsolete earlier
+workarounds while retaining the physically confirmed height/flow combination.
+The verification notes below record what was known at the time of deployment.
 
 ## Actual device evidence
 

@@ -6,10 +6,6 @@
 import { groupServiceEn } from './groupService'
 import { groupTerritoryEn } from './groupTerritory'
 export const messagesEn: Record<string, string> = {
-  '화면 점검': 'Check display',
-  '화면 점검 결과': 'Display check results',
-  '점검 결과 복사': 'Copy display results',
-  '점검 결과를 복사했습니다': 'Display results copied',
   "삭제되었거나 찾을 수 없는 댓글입니다.": "This comment was deleted or could not be found.",
   "댓글을 불러오지 못했습니다.": "Could not load comments.",
   "이전 댓글 보기": "Earlier comments",

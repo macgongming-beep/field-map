@@ -45,7 +45,7 @@ for (const [name, engine] of [['chromium', chromium], ['webkit', webkit]]) {
     }
     await context.close()
     // Desktop engines do not emulate an installed iOS PWA. Apply only its media
-    // rule explicitly, and inject normal/oversized insets to test the CSS bounds.
+    // rule explicitly, and verify native safe-area padding at multiple sizes.
     const installed = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true })
     await installed.route('**/*', route => route.abort())
     const pwa = await installed.newPage()
@@ -57,7 +57,6 @@ for (const [name, engine] of [['chromium', chromium], ['webkit', webkit]]) {
       await pwa.setViewportSize({ width, height: 844 })
       await pwa.evaluate(scale => { document.documentElement.dataset.fontScale = scale }, scale)
       const zoom = scale === 'normal' ? 1 : scale === 'large' ? 1.125 : 1.25
-      let normalHeight = 0
       for (const inset of [0, 21, 34, 100]) {
         await pwa.evaluate(inset => document.documentElement.style.setProperty('--safe-bottom', `${inset}px`), inset)
         for (const scroll of [0, 9999]) {
@@ -67,9 +66,7 @@ for (const [name, engine] of [['chromium', chromium], ['webkit', webkit]]) {
             padding: parseFloat(getComputedStyle(el).paddingBottom),
           }))
           assert.ok(Math.abs(row.bottom - 844) <= 2, JSON.stringify(row))
-          assert.ok(Math.abs(row.padding * zoom - Math.max(6 * zoom, Math.min(inset, 34))) < 1, JSON.stringify({ name, width, scale, inset, row }))
-          if (inset === 34) normalHeight = row.height
-          if (inset === 100) assert.ok(Math.abs(row.height - normalHeight) < 1, 'inflated inset enlarged the menu')
+          assert.ok(Math.abs(row.padding * zoom - Math.max(6 * zoom, inset)) < 1, JSON.stringify({ name, width, scale, inset, row }))
           results.push({ name, width, scale, inset, scroll, installedRuleSimulation: true, ...row })
         }
       }

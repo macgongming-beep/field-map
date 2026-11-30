@@ -6,10 +6,6 @@
 import { groupServiceZh } from './groupService'
 import { groupTerritoryZh } from './groupTerritory'
 export const messagesZh: Record<string, string> = {
-  '화면 점검': '检查显示',
-  '화면 점검 결과': '显示检查结果',
-  '점검 결과 복사': '复制检查结果',
-  '점검 결과를 복사했습니다': '已复制检查结果',
   "삭제되었거나 찾을 수 없는 댓글입니다.": "这条评论已删除或无法找到。",
   "댓글을 불러오지 못했습니다.": "无法加载评论。",
   "이전 댓글 보기": "查看之前的评论",

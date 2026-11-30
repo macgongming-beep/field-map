@@ -35,13 +35,15 @@ for (const [name, engine] of [['chromium', chromium], ['webkit', webkit]]) {
             const nav = document.querySelector('.bottom-nav'), content = document.querySelector('.mobile-route-content')
             return { nav: nav.getBoundingClientRect().toJSON(), content: content.getBoundingClientRect().toJSON(), position: getComputedStyle(nav).position,
               documentHeight: document.documentElement.scrollHeight, viewport: innerHeight, scrollTop: content.scrollTop,
+              padding: parseFloat(getComputedStyle(nav).paddingBottom), zoom: Number(getComputedStyle(document.querySelector('#root')).zoom),
               buttonsFit: [...nav.children].every(button => button.scrollWidth <= button.clientWidth + 1) }
           })
           assert.equal(row.position, 'relative')
           assert.ok(Math.abs(row.nav.bottom - row.viewport) < 2, JSON.stringify(row))
           assert.ok(Math.abs(row.content.bottom - row.nav.top) < 2, JSON.stringify(row))
           assert.ok(row.documentHeight <= row.viewport + 2, JSON.stringify(row))
-          assert.ok(row.nav.height < 125 && row.nav.x >= -1 && row.nav.right <= width + 1)
+          assert.ok(Math.abs(row.padding * row.zoom - Math.max(6 * row.zoom, inset)) < 1)
+          assert.ok(row.nav.height < 100 + inset && row.nav.x >= -1 && row.nav.right <= width + 1)
           assert.ok(row.buttonsFit)
           if (height === 2400 && scroll) assert.ok(row.scrollTop > 500)
           results.push({ name, width, scale, inset, height, scroll, ...row })
