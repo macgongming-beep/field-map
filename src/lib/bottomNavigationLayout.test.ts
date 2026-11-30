@@ -22,4 +22,8 @@ describe('bottom navigation viewport anchor', () => {
     expect(css).toMatch(/@media \(display-mode: standalone\)\s*\{\s*\.bottom-nav\s*\{[^}]*--bottom-nav-inset: min\(var\(--safe-bottom, 0px\), 34px\)/)
     expect(nav).not.toContain('34px')
   })
+
+  test('uses the full viewport only for installed demo tabs', () => {
+    expect(css).toMatch(/@media \(max-width: 979px\) and \(display-mode: standalone\)\s*\{\s*\.app-shell--tab-layout\s*\{\s*height: calc\(100vh \/ var\(--app-zoom, 1\)\)/)
+  })
 })

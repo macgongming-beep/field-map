@@ -6183,6 +6183,13 @@ button:focus-visible {
   }
 }
 
+/* Installed iOS reports a shorter dvh/svh than its full-height vh. */
+@media (max-width: 979px) and (display-mode: standalone) {
+  .app-shell--tab-layout {
+    height: calc(100vh / var(--app-zoom, 1));
+  }
+}
+
 .bottom-nav::-webkit-scrollbar {
   display: none;
 }

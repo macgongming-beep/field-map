@@ -4,6 +4,10 @@
 - Scope: demo-only, explicit-click, local display diagnostics.
 - Status: original bottom-gap issue unresolved on the physical iPhone.
 
+The user returned actual measurements: iOS 18.7, vh=874, svh/dvh=812, shell/nav
+bottom=812, safe bottom=34. See [0200](0200-installed-tab-viewport-height.md) for
+the targeted height-selection fix; no additional screenshot was required.
+
 ## Evidence
 
 After 0198 the user supplied another screenshot. Settings now also shows the

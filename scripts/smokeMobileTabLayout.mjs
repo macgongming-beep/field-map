@@ -17,7 +17,7 @@ for (const [name, engine] of [['chromium', chromium], ['webkit', webkit]]) {
     const page = await context.newPage()
     // This is layout simulation, not a physical installed-iPhone reproduction.
     await page.setContent(`<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-      <style>${css.replace(/@media\s*\(display-mode:\s*standalone\)/g, '@media (min-width: 0px)')}</style>
+      <style>${css.replace(/\(display-mode:\s*standalone\)/g, '(min-width: 0px)')}</style>
       <div id="root"><main class="app-shell app-shell--tab-layout"><div class="mobile-route-content">
       <header class="app-header--mobile">Header</header><section id="content"></section><input aria-label="Search"><button id="last">Last item</button></div>
       <nav class="bottom-nav">${['홈', '캘린더', '나의 봉사', '구역', '설정'].map(label => `<button><svg width="24" height="24"></svg>${label}</button>`).join('')}</nav></main></div>`)

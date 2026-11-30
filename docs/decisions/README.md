@@ -211,6 +211,7 @@ Entry review fixes and iPhone follow-up: [0196 Read ownership and installed-nav 
 Update visibility: [0197 Manual check, waiting-worker recovery and running build](0197-visible-update-check-and-running-build.md)
 Mobile tab spacing: [0198 Demo inner scrolling and normal-flow navigation](0198-demo-mobile-tab-scroll-layout.md)
 Physical-device follow-up: [0199 Local iPhone layout measurements](0199-local-iphone-layout-diagnostics.md)
+Measured height fix: [0200 Standalone tab shell uses full vh](0200-installed-tab-viewport-height.md)
 
 ```markdown
 # 제목
