@@ -11,6 +11,24 @@ const pull = () => {
   fireEvent.touchEnd(document.body)
 }
 
+test('inner page scrolling does not refresh until that page reaches the top', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(10000)
+  const onRefresh = vi.fn().mockResolvedValue(undefined)
+  render(<><PullToRefresh onRefresh={onRefresh} /><div data-testid="page" style={{ overflowY: 'auto' }}><button>Content</button></div></>)
+  const page = screen.getByTestId('page')
+  page.scrollTop = 300
+  const gesture = () => {
+    fireEvent.touchStart(screen.getByText('Content'), { touches: [{ clientY: 20 }] })
+    fireEvent.touchMove(screen.getByText('Content'), { touches: [{ clientY: 200 }] })
+    fireEvent.touchEnd(screen.getByText('Content'))
+  }
+  gesture()
+  expect(onRefresh).not.toHaveBeenCalled()
+  page.scrollTop = 0
+  gesture()
+  await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1))
+})
+
 test('failed refresh ends the spinner and allows a later retry without an unhandled rejection', async () => {
   const clock = vi.spyOn(Date, 'now').mockReturnValue(10000)
   let fail!: (error: Error) => void

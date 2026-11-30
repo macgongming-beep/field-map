@@ -36,6 +36,7 @@ import { PwaInstallSection } from './PwaInstall'
 import { NotificationSettings } from './NotificationSettings'
 import { LocationPermissionSettings } from './LocationPermissionSettings'
 import { AppUpdateCard } from './AppUpdateCard'
+import { MobileTabLayout } from './MobileTabLayout'
 import { AppHeader } from './AppHeader'
 import { findReturnVisitBuilding, findReturnVisitUnit, formatRelativeVisitDate, getLatestReturnVisitDate, getUserReturnVisits, normalizeVisitorName } from '../utils/returnVisits'
 import { returnVisitMapPath } from '../utils/returnVisitMapPath'
@@ -897,7 +898,7 @@ export function MobileHome({
         </RouteReadGate>
       } />
       <Route path="/*" element={
-        <main className="app-shell" style={{ paddingBottom: 72 }}>
+        <MobileTabLayout navigation={BottomNav}>
           <RouteReadGate>
           <Routes>
             {/* 홈 */}
@@ -1701,8 +1702,7 @@ export function MobileHome({
           </Routes>
           </RouteReadGate>
 
-          {BottomNav}
-        </main>
+        </MobileTabLayout>
       } />
     </Routes>
   )

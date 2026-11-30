@@ -9,7 +9,7 @@ describe('bottom navigation viewport anchor', () => {
     expect(nav).toMatch(/position:\s*fixed/)
     expect(nav).toContain('top: calc(100dvh / var(--app-zoom, 1))')
     expect(nav).toMatch(/bottom:\s*auto/)
-    expect(nav).toMatch(/translate:\s*0 -100%/)
+    expect(nav).toContain('translate: 0 var(--bottom-nav-offset, -100%)')
   })
 
   test('keeps the safe area and independent tablet centering', () => {

@@ -4,6 +4,10 @@
 - Scope: demo only. No DB changes or production deployment.
 - Follows the independent review of 0195 and the unresolved physical report in 0193.
 
+Physical follow-up: the user confirmed updates work but the gap still remains.
+The bounded-inset candidate did not fix their device. See
+[0198](0198-demo-mobile-tab-scroll-layout.md) for the separate-scrolling candidate.
+
 ## Review fixes
 
 1. Partial calendar entry bypasses the recipient queue. Its full-calendar response

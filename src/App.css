@@ -304,7 +304,8 @@ button:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-.app-shell > .app-header--mobile {
+.app-shell > .app-header--mobile,
+.mobile-route-content > .app-header--mobile {
   margin: 0 -16px 12px;
 }
 
@@ -6128,7 +6129,7 @@ button:focus-visible {
   right: 0;
   bottom: auto;
   left: 0;
-  translate: 0 -100%;
+  translate: 0 var(--bottom-nav-offset, -100%);
   display: flex;
   z-index: 120;
   overflow-x: hidden;
@@ -6142,6 +6143,43 @@ button:focus-visible {
   .bottom-nav {
     /* Bound phantom browser-control insets in iOS PWAs; keep the home-indicator space. */
     --bottom-nav-inset: min(var(--safe-bottom, 0px), 34px);
+  }
+}
+
+.mobile-route-content {
+  display: contents;
+}
+
+/* Demo: keep the menu in normal flow, outside the page's scroll container. */
+@media (max-width: 979px) {
+  .app-shell--tab-layout {
+    display: flex;
+    flex-direction: column;
+    height: calc(100svh / var(--app-zoom, 1));
+    height: calc(100dvh / var(--app-zoom, 1));
+    min-height: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .app-shell--tab-layout > .mobile-route-content {
+    display: block;
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior-y: contain;
+    padding: 0 16px 16px;
+  }
+
+  .app-shell--tab-layout > .bottom-nav {
+    /* Keep this reset through CSS transform minification. */
+    --bottom-nav-offset: 0px;
+    position: relative;
+    inset: auto;
+    transform: none;
+    flex: 0 0 auto;
+    width: 100%;
   }
 }
 

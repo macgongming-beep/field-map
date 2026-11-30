@@ -209,6 +209,7 @@ Sentry 오류 대응: [0180 저장 후 읽기 복구와 구역 이동](0180-sent
 Calendar/service entry: [0195 First-entry demand and shared-assignment safety](0195-calendar-service-entry-demand.md)
 Entry review fixes and iPhone follow-up: [0196 Read ownership and installed-nav inset](0196-entry-read-ownership-and-installed-nav.md)
 Update visibility: [0197 Manual check, waiting-worker recovery and running build](0197-visible-update-check-and-running-build.md)
+Mobile tab spacing: [0198 Demo inner scrolling and normal-flow navigation](0198-demo-mobile-tab-scroll-layout.md)
 
 ```markdown
 # 제목
