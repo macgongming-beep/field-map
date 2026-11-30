@@ -4,6 +4,7 @@ import { calendarReadScope, calendarWindowEnabled } from './hooks/calendarReadSc
 import { useSettingsCalendarScope } from './hooks/useSettingsCalendarScope'
 import { CalendarReadContext } from './hooks/CalendarReadContext'
 import { RouteReadContext, TerritoryReadContext, routeSkipsTerritory } from './hooks/RouteReadContext'
+import { routeStartupReadyEnabled } from './lib/routeStartupReadiness'
 import { homeEventDetailId } from './lib/eventDetailNavigation'
 import { Toast } from './components/Toast'
 import { MeetingProvider } from './features/meetingNotes/MeetingProvider'
@@ -453,7 +454,8 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
   // its detail and assignment editors wait behind TerritoryReadGate instead.
   const routeNeedsBuildings = needsBuildings && !routeSkipsTerritory(isDesktop, location.pathname) && !recipientEarlyRoute
   const needsCalendar = windowedCalendar && location.pathname !== '/calendar' && !homeCalendarDetail && !calendarScopeReady
-  if (startup && needsBuildings && !recipientEarlyRoute) {
+  const startupNeedsBuildings = routeStartupReadyEnabled() ? routeNeedsBuildings : needsBuildings && !recipientEarlyRoute
+  if (startup && startupNeedsBuildings) {
     return buildingReadError
       ? <div role="alert"><AppScreenReady onReady={onScreenReady} />{msg('자료를 불러오지 못했습니다.')}<button type="button" onClick={() => { void retryBuildingRead().catch(() => {}) }}>{msg('다시 시도')}</button></div>
       : <AppLoading startup={startup} />
@@ -747,7 +749,7 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
         </FullBuildingContext.Provider>
         </BuildingDetailContext.Provider>
         </ScopedCardContext.Provider>
-        {!needsBuildings && !needsCalendar && <AppScreenReady onReady={onScreenReady} />}
+        {!(routeStartupReadyEnabled() ? routeNeedsBuildings : needsBuildings) && !needsCalendar && <AppScreenReady onReady={onScreenReady} />}
       </Suspense>
       </GroupTerritoryContext.Provider>
       </MeetingProvider>

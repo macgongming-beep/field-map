@@ -1,6 +1,7 @@
 import { StrictMode, useEffect } from 'react'
 import { act, cleanup, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { SupersededReadError } from './supersededRead'
 import { useStore } from './useStore'
 import type { RawBuilding } from './storeTransforms'
 import { recipientStoreEnabled } from '../lib/recipientStore'
@@ -118,6 +119,7 @@ vi.mock('../lib/supabase', () => ({ supabase: {
 const building: RawBuilding = { id: 10, card_id: 1, name: 'assigned', address: 'test', type: '주택', lat: 1, lng: 1, warning: false, memo: null,
   units: [{ id: 100, building_id: 10, number: '101', status: '미방문', is_chinese: true, memo: null, regular_visits: [] }] }
 beforeEach(() => {
+  vi.stubEnv('VITE_ROUTE_STARTUP_READY_ENABLED', 'false')
   state.recipientDetails = null
   state.clock.mockReset().mockResolvedValue('2026-10-05T00:00:00Z')
   vi.stubEnv('VITE_RECIPIENT_DISCOVERY_REUSE_ENABLED', 'false')
@@ -2233,7 +2235,8 @@ test('a moved-out building disappears without dropping its globally retained his
 })
 
 // 0173: the first snapshot lands in two parts; the base part alone opens volunteer home.
-test('base part is ready before personal territory; territory readiness follows the complete snapshot', async () => {
+test.each(['false', 'true'])('base part is ready before personal territory; complete snapshot (route-ready %s)', async flag => {
+  vi.stubEnv('VITE_ROUTE_STARTUP_READY_ENABLED', flag)
   enableScopedHistories()
   vi.stubEnv('VITE_CALENDAR_WINDOW_ENABLED', 'true')
   vi.stubEnv('VITE_RECIPIENT_INITIAL_PARALLEL_ENABLED', 'true')
@@ -2259,6 +2262,91 @@ test('base part is ready before personal territory; territory readiness follows 
   // A later refresh never closes the gate again.
   await act(async () => { await result.current.refetchAll() })
   expect(result.current.buildingScopeReady).toBe(true)
+})
+
+test.each(['full', 'window:2026-10-01:2026-10-31'])('route-ready preserves base on territory failure and joins complete-snapshot retries (%s)', async scope => {
+  vi.stubEnv('VITE_ROUTE_STARTUP_READY_ENABLED', 'true')
+  vi.stubEnv('VITE_RECIPIENT_INITIAL_PARALLEL_ENABLED', 'true')
+  vi.stubEnv('VITE_CALENDAR_WINDOW_ENABLED', 'true')
+  state.failedTable = 'cards'
+  const { result } = renderHook(() => useStore(true, 'user', 'Volunteer', scope))
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(result.current.recipientBaseReady).toBe(true)
+  expect(result.current.error).toBeNull()
+  expect(result.current.buildingScopeReady).toBe(false)
+  expect(result.current.fullBuildingReader).toMatchObject({ ready: false, mapReady: false, error: true })
+  // A failed retry is still local and must not certify an incomplete snapshot.
+  await act(async () => { await expect(result.current.retryBuildingRead()).rejects.toThrow() })
+  expect(result.current.error).toBeNull()
+  expect(result.current.fullBuildingReader!.error).toBe(true)
+  state.failedTable = ''
+  state.reads = []
+  let release!: () => void
+  state.returnHold = new Promise(resolve => { release = resolve })
+  let retry!: Promise<void>, duplicate!: Promise<void>
+  act(() => { retry = result.current.retryBuildingRead(); duplicate = result.current.fullBuildingReader!.retry() })
+  await waitFor(() => expect(state.reads).toContain('return_visits'))
+  expect(result.current.recipientBaseReady).toBe(true)
+  expect(result.current.buildingScopeReady).toBe(false)
+  expect(result.current.fullBuildingReader!.error).toBe(false)
+  await act(async () => { release(); await Promise.all([retry, duplicate]) })
+  expect(state.reads.filter(table => table === 'return_visits')).toHaveLength(1)
+  expect(result.current.buildingScopeReady).toBe(true)
+  expect(result.current.fullBuildingReader).toMatchObject({ ready: true, mapReady: true, error: false })
+})
+
+test('route-ready does not hide a failed initial base read', async () => {
+  vi.stubEnv('VITE_ROUTE_STARTUP_READY_ENABLED', 'true')
+  state.failedTable = 'return_visits'
+  const { result } = renderHook(() => useStore(true, 'user', 'Volunteer', 'full'))
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(result.current.recipientBaseReady).toBe(false)
+  expect(result.current.error).not.toBeNull()
+  expect(result.current.buildingScopeReady).toBe(false)
+})
+
+test.each(['buildings', 'visit_histories'])('route-ready keeps incomplete %s behind its retry gate', async failing => {
+  vi.stubEnv('VITE_ROUTE_STARTUP_READY_ENABLED', 'true')
+  enableScopedHistories()
+  let reject!: (error: Error) => void
+  state.recipientDetails = new Promise((_, fail) => { reject = fail })
+  const { result } = renderHook(() => useStore(true, 'user', 'Volunteer', 'full'))
+  await waitFor(() => expect(result.current.recipientBaseReady).toBe(true))
+  if (failing === 'visit_histories') {
+    state.failedTable = failing
+    state.recipientDetails = null
+    // Finish the held read, then let the complete retry reach the history failure.
+  }
+  await act(async () => { reject(new Error('building unavailable')) })
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  if (failing === 'visit_histories') await act(async () => { await expect(result.current.retryBuildingRead()).rejects.toThrow() })
+  expect(result.current.error).toBeNull()
+  expect(result.current.buildingReadError).toBe(true)
+  expect(result.current.fullBuildingReader).toMatchObject({ ready: false, mapReady: false, error: true })
+})
+
+test('route-ready retry and late failure cannot revive a signed-out store or launch another read', async () => {
+  vi.stubEnv('VITE_ROUTE_STARTUP_READY_ENABLED', 'true')
+  vi.stubEnv('VITE_SHARED_READ_FRESHNESS_ENABLED', 'true')
+  state.failedTable = 'cards'
+  const { result, rerender } = renderHook(({ enabled }) => useStore(enabled, 'user', 'Volunteer', 'full'), { initialProps: { enabled: true } })
+  await waitFor(() => expect(result.current.buildingReadError).toBe(true))
+  const oldRetry = result.current.retryBuildingRead
+  let release!: () => void
+  state.cardHold = new Promise(resolve => { release = resolve })
+  state.reads = []
+  let retry!: Promise<unknown>
+  act(() => { retry = oldRetry().catch(error => error) })
+  await waitFor(() => expect(state.reads).toContain('cards'))
+  rerender({ enabled: false })
+  await act(async () => { release(); await retry })
+  expect(result.current.recipientBaseReady).toBe(false)
+  expect(result.current.buildingScopeReady).toBe(false)
+  expect(result.current.buildingReadError).toBe(false)
+  const reads = state.reads.length
+  await act(async () => { await expect(oldRetry()).rejects.toThrow(SupersededReadError) })
+  expect(state.reads).toHaveLength(reads)
+  state.cardHold = null
 })
 
 test('base part stays closed while a base slice is pending, and a disabled store resets both parts', async () => {

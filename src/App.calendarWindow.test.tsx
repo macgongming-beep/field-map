@@ -78,6 +78,7 @@ function CalendarConsumer() {
   </>
 }
 beforeEach(() => {
+  vi.stubEnv('VITE_ROUTE_STARTUP_READY_ENABLED', 'false')
   state.refetchSlices.mockReset().mockResolvedValue(undefined)
   state.syncCreatedUnits.mockReset().mockResolvedValue(undefined)
   state.captureException.mockClear()
@@ -196,7 +197,42 @@ test('recent session identity changes replace the store, while navigation retain
   fireEvent.click(screen.getByRole('button', { name: 'edit' }))
   expect(state.mounts).toBe(initial + 2)
 })
-afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals() })
+afterEach(() => { document.getElementById('app-startup')?.remove(); vi.unstubAllEnvs(); vi.unstubAllGlobals() })
+
+test.each(['/', '/calendar', '/territory'])('route-ready startup removes the boot shell before volunteer territory on %s', async path => {
+  vi.stubEnv('VITE_ROUTE_STARTUP_READY_ENABLED', 'true')
+  vi.stubEnv('VITE_RECIPIENT_STORE_ENABLED', 'true')
+  state.auth.user = { id: 7, name: 'Volunteer', role: 'user' }
+  state.storeLoading = true; state.recipientBaseReady = true; state.buildingReady = false
+  const boot = document.createElement('div'); boot.id = 'app-startup'; document.body.append(boot)
+  const view = render(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>)
+  await screen.findByText('detail mounted')
+  await waitFor(() => expect(document.getElementById('app-startup')).toBeNull())
+  expect(screen.queryByText('territory detail')).toBeNull()
+  const mounts = state.shellMounts
+  state.storeLoading = false; state.buildingError = true
+  view.rerender(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>)
+  expect(screen.getByText('detail mounted')).toBeTruthy()
+  expect(state.shellMounts).toBe(mounts)
+  fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
+  expect(state.retryBuilding).toHaveBeenCalledTimes(1)
+  expect(screen.queryByText('territory detail')).toBeNull()
+  state.buildingError = false; state.buildingReady = true
+  view.rerender(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>)
+  expect(await screen.findByText('territory detail')).toBeTruthy()
+  expect(state.shellMounts).toBe(mounts)
+})
+
+test.each(['admin', 'leader'])('route-ready %s calendar does not retain the boot shell for gated building tools', async role => {
+  vi.stubEnv('VITE_ROUTE_STARTUP_READY_ENABLED', 'true')
+  state.auth.user = { id: 1, name: 'Manager', role }
+  state.buildingReady = false
+  const boot = document.createElement('div'); boot.id = 'app-startup'; document.body.append(boot)
+  render(<MemoryRouter initialEntries={['/calendar']}><App /></MemoryRouter>)
+  await screen.findByText('detail mounted')
+  expect(document.getElementById('app-startup')).toBeNull()
+  expect(screen.queryByText('territory detail')).toBeNull()
+})
 
 test('startup lasts through auth and data gates but never replays on navigation or session replacement', async () => {
   state.auth.loading = true

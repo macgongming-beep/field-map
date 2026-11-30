@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { routeStartupReadyEnabled } from '../lib/routeStartupReadiness'
 import { teamInformalAssignments } from '../utils/teamInformalAssignments'
 import { fetchBuildingSignalProof, fetchChangedBuildings, fetchTerritoryClock, type TerritorySignal } from './territorySync'
 import { CALENDAR_EVENT_COLUMNS, fetchUpdatedCalendarEvent } from './calendarEventRefresh'
@@ -196,6 +197,7 @@ async function fetchAllPages<T>(
  * useStore() 를 호출한다). 실측으로 API 만 약 2.2MB · 47개 요청이었다.
  */
 export function useStore(enabled: boolean = true, role: Role = 'user', recipientUser?: string, requestedCalendarScope?: string, sessionUserName?: string, requestedBuildingDemand?: BuildingDemand) {
+  const routeStartupReady = routeStartupReadyEnabled()
   const sharedReadFreshness = sharedReadFreshnessEnabled()
   const sharedReadFailureGuard = sharedReadFailureGuardEnabled()
   const sharedReadVersions = useRef({ cards: 0, sessions: 0, resources: 0 }).current
@@ -240,6 +242,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
   // slices (base) let home and the mobile month view render; personal territory (buildings,
   // cards, summaries, histories) keeps loading and gates its consumers via buildingScopeReady.
   const [recipientBaseReady, setRecipientBaseReady] = useState(false)
+  const recipientBaseOwner = useRef<typeof sharedReadOwner | null>(null)
   const [recipientTerritoryLoaded, setRecipientTerritoryLoaded] = useState(false)
   // Bumped on sign-out so a late first-snapshot part can never mark a later session ready.
   const recipientSnapshotSession = useRef(0)
@@ -990,7 +993,10 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
           const baseReads = [...requested].flatMap((slice, index) => territorySlices.has(slice) ? [] : [reads[index]])
           void Promise.all(baseReads).then(() => {
             // This path runs only for the first snapshot; ignore a part from an earlier session.
-            if (session === recipientSnapshotSession.current) setRecipientBaseReady(true)
+            if (session === recipientSnapshotSession.current && sharedReadOwner.active) {
+              recipientBaseOwner.current = sharedReadOwner
+              setRecipientBaseReady(true)
+            }
           }, () => {})
           try {
             await readSnapshotParts(reads)
@@ -1069,7 +1075,10 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
             earlyBase.push(fetchSlice(slice, false, false, options?.strictGroups))
           }
           void Promise.all(earlyBase).then(() => {
-            if (session === recipientSnapshotSession.current) setRecipientBaseReady(true)
+            if (session === recipientSnapshotSession.current && sharedReadOwner.active) {
+              recipientBaseOwner.current = sharedReadOwner
+              setRecipientBaseReady(true)
+            }
           }, () => {})
         }
         // Every read this snapshot starts; a failure waits for all of them before surfacing.
@@ -1209,7 +1218,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
       void promise.then(clear, clear)
     }
     return track(promise)
-  }, [fetchSlice, territoryCheckpoint, recoveryReads, recipientReader, scopedHistories, clearCalendarWindows, historyRecovery, historyCoverage, demandBuildings, calendarScopeFeature])
+  }, [fetchSlice, territoryCheckpoint, recoveryReads, recipientReader, scopedHistories, clearCalendarWindows, historyRecovery, historyCoverage, demandBuildings, calendarScopeFeature, sharedReadOwner])
 
   // 기존 fetchAll: 모든 slice + auto_close 부수효과 유지 (100% 후방호환)
   const fetchAll = useCallback(async (recovery = false) => {
@@ -1247,7 +1256,10 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
         }
       }
       loadedOnceRef.current = true
-      if (recipientReader && fetchSession === recipientSnapshotSession.current) setRecipientTerritoryLoaded(true)
+      if (recipientReader && fetchSession === recipientSnapshotSession.current) {
+        setRecipientTerritoryLoaded(true)
+        if (routeStartupReady) setBuildingReadError(false)
+      }
     } catch (error) {
       if (!isCurrent()) throw error
       // Only a complete existing snapshot makes cancellation safe to leave on screen.
@@ -1256,6 +1268,11 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
       const message = msg('자료를 불러오지 못했습니다. 연결을 확인하고 다시 시도해 주세요.')
       // A background refresh failure must not unmount an editor with unsaved work.
       if (loadedOnceRef.current) showToast(message, 'error')
+      else if (routeStartupReady && recipientReader && sharedReadOwner.active
+        && recipientBaseOwner.current === sharedReadOwner && fetchSession === recipientSnapshotSession.current) {
+        // Base screens remain usable; only territory consumers own this retry.
+        setBuildingReadError(true)
+      }
       else setError(message)
       throw error
     } finally {
@@ -1276,6 +1293,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
       fetchStartedRef.current = false
       loadedOnceRef.current = false
       recipientSnapshotSession.current += 1
+      recipientBaseOwner.current = null
       setRecipientBaseReady(false)
       setRecipientTerritoryLoaded(false)
       territoryCheckpoint.baseline = null
@@ -1649,10 +1667,15 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
     [fetchSlices],
   )
   const retryBuildingRead = useCallback(async () => {
+    if (routeStartupReady && recipientReader && !sharedReadOwner.active) throw new SupersededReadError('Territory retry disposed')
     if (buildingDemandRead.current) return buildingDemandRead.current
     setBuildingReadError(false)
     const work = (async () => {
       try {
+        if (routeStartupReady && recipientReader) {
+          await fetchAll()
+          return
+        }
         for (let attempt = 0; ; attempt++) {
           try {
             // A summary-ready home only needs names. A deferred home must also read
@@ -1674,7 +1697,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
     })()
     buildingDemandRead.current = work
     try { await work } finally { if (buildingDemandRead.current === work) buildingDemandRead.current = null }
-  }, [fetchSlices])
+  }, [fetchSlices, fetchAll, routeStartupReady, recipientReader, sharedReadOwner])
   useEffect(() => {
     if (!enabled || !demandBuildings || loading || !loadedOnceRef.current || buildingReadError) return
     if (loadedBuildingMode != null && buildingDemandRank[loadedBuildingMode] >= buildingDemandRank[buildingMode]) return
@@ -2024,11 +2047,11 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
   }
 
   const recipientFullReader = useMemo(() => ({
-    ready: recipientTerritoryLoaded, mapReady: recipientTerritoryLoaded, error: false,
+    ready: recipientTerritoryLoaded, mapReady: recipientTerritoryLoaded, error: routeStartupReady && buildingReadError,
     // The first snapshot is already loading every personal slice; there is nothing more to ask for.
     request: () => {}, requestMap: () => {},
-    retry: () => fetchAll(),
-  }), [recipientTerritoryLoaded, fetchAll])
+    retry: routeStartupReady ? retryBuildingRead : () => fetchAll(),
+  }), [recipientTerritoryLoaded, fetchAll, routeStartupReady, buildingReadError, retryBuildingRead])
   // Calendar/zone tiers carry placeholder coordinates; only map/full (or eager) buildings are real places.
   const storePlaces = !demandBuildings || (loadedBuildingMode != null && buildingDemandRank[loadedBuildingMode] >= buildingDemandRank.map)
   const serviceLabelSource = useMemo(() => ({ revision: labelRevision, storePlaces }), [labelRevision, storePlaces])
