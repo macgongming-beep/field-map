@@ -48,3 +48,16 @@ interpret the user's copied report and reproduce its measured failure condition.
   as 0198. Production must remain unchanged. Device confirmation is still pending.
 
 Private evidence: `backups/layout-diagnostics-20261130/` (not committed).
+
+## Published diagnostic build
+
+- Code: `6003a0a`; running build `20261130072604`.
+- Demo deployment: `dpl_E7ZaNPDNtfvgiiF98eDCDpcTq7ga`.
+- Artifact: `4de0e203c196f0a622dba6385729c0bb75be79c0c668292704b6cf55690a1e68`.
+- All 30 public HTML/worker/JS/CSS files match the tested artifact.
+- Local integrated WebKit: the control reports independent 844px viewport and
+  61px navigation geometry accurately, build/flow-mode agree, and 359/430/760px
+  settings views remain reachable. No page errors or failed requests.
+- The same public WebKit check passes with matching measurements. No page errors
+  or failed business requests; one canceled analytics script is recorded separately.
+- Production remains `dpl_9ZnCWF1csVZzGARTjmAk5fCKXLEo`, unchanged.
