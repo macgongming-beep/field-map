@@ -6121,9 +6121,13 @@ button:focus-visible {
 
 .bottom-nav {
   position: fixed;
+  /* Avoid iOS standalone's bottom-fixed viewport drift after route/scroll changes. */
+  top: calc(100svh / var(--app-zoom, 1));
+  top: calc(100dvh / var(--app-zoom, 1));
   right: 0;
-  bottom: 0;
+  bottom: auto;
   left: 0;
+  translate: 0 -100%;
   display: flex;
   z-index: 120;
   overflow-x: hidden;

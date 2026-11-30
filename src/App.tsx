@@ -5,7 +5,7 @@ import { useSettingsCalendarScope } from './hooks/useSettingsCalendarScope'
 import { CalendarReadContext } from './hooks/CalendarReadContext'
 import { RouteReadContext, TerritoryReadContext, routeSkipsTerritory } from './hooks/RouteReadContext'
 import { routeStartupReadyEnabled } from './lib/routeStartupReadiness'
-import { recipientNavigationReadyEnabled } from './lib/recipientNavigationReadiness'
+import { recipientNavigationReadyEnabled, recipientSettingsReadyEnabled } from './lib/recipientNavigationReadiness'
 import { isPersonalSettingsRoute } from './utils/personalSettingsRoute'
 import { homeEventDetailId } from './lib/eventDetailNavigation'
 import { Toast } from './components/Toast'
@@ -409,11 +409,15 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
   // TerritoryReadGate and 나의 봉사 tools behind FullBuildingGate; other routes keep the full wait.
   const recipientSettings = Boolean(recipientUser) && recipientNavigationReadyEnabled()
     && isPersonalSettingsRoute(location.pathname, location.search)
+  // Personal settings use authenticated profile/local preferences, not the shared
+  // territory snapshot. Other routes must still wait for their own complete data.
+  const independentSettings = recipientSettings && recipientSettingsReadyEnabled()
   const recipientEarlyRoute = Boolean(recipientUser) && (recipientSettings || (!isDesktop
     && (((location.pathname === '/' || location.pathname === '/territory') && !location.search) || location.pathname === '/calendar')))
-  const storeLoading = loading && !(recipientBaseReady && recipientEarlyRoute)
+  const storeLoading = loading && !independentSettings && !(recipientBaseReady && recipientEarlyRoute)
+  const screenError = independentSettings ? null : error
   // 무엇을 그릴지는 utils/appScreen 이 정한다 (순서가 미묘해 시험을 붙였다).
-  const screen = chooseAppScreen({ user, authLoading, loading: recipientPreview ? false : storeLoading, error: recipientPreview ? null : error })
+  const screen = chooseAppScreen({ user, authLoading, loading: recipientPreview ? false : storeLoading, error: recipientPreview ? null : screenError })
 
   if (screen === 'login') {
     return (
@@ -445,7 +449,7 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
   }
 
 
-  if (error && !recipientPreview) {
+  if (screenError && !recipientPreview) {
     return (
       <AppLoading failed startup={startup} />
     )

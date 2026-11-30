@@ -12,7 +12,7 @@ import { SupersededReadError } from './hooks/supersededRead'
 const state = vi.hoisted(() => ({
   ready: true, scope: '', sessionUser: undefined as string | undefined, role: '', mounts: 0, shellMounts: 0, noticeMounts: 0,
   mapRequest: undefined as { key: string; kind: string } | undefined, mapReady: true, mapError: false, retryMap: vi.fn(),
-  moduleRequests: 0, moduleReady: 0, moduleReject: false, storeLoading: false, recipientBaseReady: false,
+  moduleRequests: 0, moduleReady: 0, moduleReject: false, storeLoading: false, storeError: null as string | null, recipientBaseReady: false,
   buildingReady: true, buildingError: false, buildingScope: undefined as string | undefined, retryBuilding: vi.fn(async () => {}),
   auth: { user: { id: 1, name: 'Admin', role: 'admin' } as { id: number; name: string; role: string } | null, allUsers: [], loading: false },
   refetchSlices: vi.fn(), syncCreatedUnits: vi.fn(), captureException: vi.fn(),
@@ -37,7 +37,7 @@ vi.mock('./hooks/useStore', () => ({ useStore: (_enabled: boolean, role: string,
   state.role = role
   state.buildingScope = buildingScope
   state.mapRequest = mapRequest
-  return { loading: state.storeLoading, error: null, calendarScopeReady: state.ready, calendarReadError: false,
+  return { loading: state.storeLoading, error: state.storeError, calendarScopeReady: state.ready, calendarReadError: false,
     buildingScopeReady: state.buildingReady, buildingReadError: state.buildingError, retryBuildingRead: state.retryBuilding,
     personalMapRead: { ready: state.mapReady, error: state.mapError, retry: state.retryMap },
     recipientBaseReady: state.recipientBaseReady, refetchSlices: state.refetchSlices, syncCreatedUnits: state.syncCreatedUnits }
@@ -81,6 +81,8 @@ function CalendarConsumer() {
   </>
 }
 beforeEach(() => {
+  vi.stubEnv('VITE_RECIPIENT_SETTINGS_READY_ENABLED', 'false')
+  state.storeError = null
   vi.stubEnv('VITE_RECIPIENT_NAVIGATION_READY_ENABLED', 'false')
   vi.stubEnv('VITE_ROUTE_STARTUP_READY_ENABLED', 'false')
   state.refetchSlices.mockReset().mockResolvedValue(undefined)
@@ -123,6 +125,60 @@ test('explicitly disabled settings readiness keeps the original startup wait', a
   render(<MemoryRouter initialEntries={['/settings']}><App /></MemoryRouter>)
   expect(await screen.findByText('app loading')).toBeTruthy()
   expect(screen.queryByText('detail mounted')).toBeNull()
+})
+
+function independentSettingsState() {
+  vi.stubEnv('VITE_RECIPIENT_SETTINGS_READY_ENABLED', 'true')
+  vi.stubEnv('VITE_RECIPIENT_NAVIGATION_READY_ENABLED', 'true')
+  vi.stubEnv('VITE_ROUTE_STARTUP_READY_ENABLED', 'true')
+  vi.stubEnv('VITE_RECIPIENT_STORE_ENABLED', 'true')
+  vi.stubEnv('VITE_CALENDAR_WINDOW_ENABLED', 'true')
+  state.auth.user = { id: 2, name: 'Volunteer', role: 'user' }
+  state.storeLoading = true; state.recipientBaseReady = false; state.buildingReady = false; state.ready = false
+}
+
+test.each([false, true])('settings cold start waits for authentication but not shared data (desktop=%s)', async desktop => {
+  independentSettingsState()
+  vi.stubGlobal('matchMedia', () => ({ matches: desktop, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+  state.auth.loading = true
+  const ui = () => <MemoryRouter initialEntries={['/settings']}><App /></MemoryRouter>
+  const view = render(ui())
+  expect(await screen.findByText('app loading')).toBeTruthy()
+  expect(screen.queryByText('detail mounted')).toBeNull()
+  expect(screen.queryByText('desktop shell')).toBeNull()
+  state.auth.loading = false
+  view.rerender(ui())
+  await screen.findByText(desktop ? 'desktop shell' : 'detail mounted')
+  expect(screen.queryByText('app loading')).toBeNull()
+  expect(screen.queryByText('territory detail')).toBeNull()
+  // Background load failure cannot remove local settings or the logout control.
+  state.auth.loading = true
+  view.rerender(ui())
+  expect(screen.getByText('app loading')).toBeTruthy()
+  expect(screen.queryByText(desktop ? 'desktop shell' : 'detail mounted')).toBeNull()
+  state.auth.loading = false
+  state.storeLoading = false; state.storeError = 'shared read failed'
+  view.rerender(ui())
+  expect(screen.getByText(desktop ? 'desktop shell' : 'detail mounted')).toBeTruthy()
+  state.auth.user = null
+  view.rerender(ui())
+  await screen.findByText('login screen')
+  expect(screen.queryByText('detail mounted')).toBeNull()
+  expect(screen.queryByText('desktop shell')).toBeNull()
+})
+
+test.each(['/', '/calendar', '/territory', '/zone', '/map?assignmentMap=3', '/settings?openEvent=3', '/settings/territory-regions'])('settings readiness never unlocks %s', async path => {
+  independentSettingsState()
+  render(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>)
+  expect(await screen.findByText('app loading')).toBeTruthy()
+  expect(screen.queryByText('detail mounted')).toBeNull()
+})
+
+test.each(['VITE_RECIPIENT_SETTINGS_READY_ENABLED', 'VITE_RECIPIENT_NAVIGATION_READY_ENABLED', 'VITE_ROUTE_STARTUP_READY_ENABLED', 'VITE_RECIPIENT_STORE_ENABLED'])('settings cold-start opt-out: %s', async flag => {
+  independentSettingsState()
+  vi.stubEnv(flag, 'false')
+  render(<MemoryRouter initialEntries={['/settings']}><App /></MemoryRouter>)
+  expect(await screen.findByText('app loading')).toBeTruthy()
 })
 
 test.each(['cardId=1', 'informalId=2'])('App wires personal map verification and blocks its consumer: %s', async search => {

@@ -18,6 +18,7 @@ Production startup and map retention: [0189](0189-production-route-startup-perso
 Early-home navigation wait audit: [0190](0190-early-navigation-wait-audit.md) (reproduced; production unchanged; display reads remain queued behind territory work).
 Recipient detail-on-demand demo: [0191](0191-recipient-on-demand-building-details.md) (home/list no detail prefetch, own assignment map scope, navigation display wait separation; production unchanged).
 Map return verification reuse: [0192](0192-map-entry-verification-reuse.md) (fresh complete-calendar proof, no skipped revocation checks; separate bottom-layout report unresolved).
+Bottom menu and settings reopen: [0193](0193-bottom-navigation-and-settings-reopen.md) (viewport anchor candidate; personal settings no longer wait for shared data; physical iPhone confirmation required).
 
 공통 조회 안전성: [0181 오래된 카드·세션·배정 응답 차단](0181-demo-shared-read-freshness.md) (리뷰 3건 및 완료 경계 보완, 데모 재검증·독립 재검토 완료).
 공통 조회 운영 전환: [0182 기존 운영 기능 보존·스위치·배포 검증](0182-production-shared-read-freshness.md) (운영 적용 완료).
