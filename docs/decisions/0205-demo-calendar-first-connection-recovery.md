@@ -1,7 +1,7 @@
 # Calendar first-connection gap recovery
 
 - Date: 2026-11-30
-- Status: demo candidate verified; production unchanged.
+- Status: demo deployed; production unchanged, independent review pending.
 - Scope: calendar/assignment subscription only. No DB migrations or layout changes.
 
 ## Why
@@ -110,3 +110,28 @@ legacy first-connect behavior. This reopens the known missed-change gap; do not
 use it as a permanent fix. No stored data needs reverting. Keep
 `VITE_MOBILE_TAB_LAYOUT_ENABLED=false` and all unrelated flags unchanged.
 Production rollout requires a separate review/approval.
+
+## Published demo
+
+- Code: `f35a152`.
+- Deployment: `dpl_3GWAo8UhpHBzVvZFaRrML8ixpERV`.
+- Build: `20261130120310`.
+- Artifact: `bbc8f67059acd87e7de0f1e41a4f1d5294b6bc0d2f32e289a9f19bc801d53f78`.
+- All 31 public HTML/worker/manifest/JS/CSS files match the verified artifact.
+- Only the new demo flag is changed remotely. Production remains
+  `dpl_2bjBJedjN6ee4kawo5r7wgCq9Jyn`; normal-flow navigation remains disabled.
+- The compiled candidate was exercised with an actual volunteer login in
+  WebKit at 390x844. The browser audit now waits for PostgreSQL readiness plus
+  3.5 seconds of quiet, longer than the two-second debounce. An earlier
+  1.5-second quiet period attributed catch-up to the next route incorrectly.
+  Settled cold My Service measures 34 requests versus 24 before this fix.
+  Second Calendar/My Service circuit adds no requests within the cache window.
+  No building/history body reads occurred on those lightweight screens.
+- Public-demo WebKit login (admin account in leader view) passed cold My Service
+  and Zone plus Home/Calendar/My Service/Zone/Settings navigation. Actual
+  PostgreSQL readiness was observed, API responses succeeded, and there were
+  no page errors or prohibited business writes. Fixed footer checks passed at
+  the top/bottom of each page; the public Settings screenshot was inspected.
+  Leader cold My Service/Zone are 23/29 requests, up by three each from 0204's
+  20/26. That non-recipient catch-up is one calendar read consisting of three
+  API calls. No physical iPhone or separate leader-account login was performed.
