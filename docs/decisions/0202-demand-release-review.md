@@ -4,6 +4,11 @@
 - Status: production deployed and public artifact verified.
 - Scope: 0191/0192/0194-0201, no DB or business-data migration.
 
+Production device follow-up: the normal-flow footer clips below the screen.
+See [0203](0203-production-bottom-nav-rollback.md) for layout-only rollback;
+the read optimizations remain enabled. The modeled layout pass below is not
+evidence that the deployed phone layout is correct.
+
 ## Review and integration
 
 Re-review by the implementing agent, not a claim of an external reviewer.
