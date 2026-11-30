@@ -1,7 +1,7 @@
 # Personal settings: defer unused business reads
 
 - Date: 2026-11-30
-- Scope: demo candidate; no schema or production changes.
+- Scope: deployed and verified on demo; no schema or production changes.
 - Flag: `VITE_SETTINGS_READ_DEMAND_ENABLED=true`, explicit opt-in, including demo.
 
 ## Diagnosis and boundary
@@ -106,6 +106,22 @@ passed. The exact integrated demo source passed 546 focused tests across six fil
 The integrated demo candidate preserves its existing role-preview, zone, bottom
 navigation and on-demand building changes. It is not a wholesale replacement with
 this workspace's older baseline. Production stays unchanged.
+
+Demo release (2026-11-30): code `c0e5015`, deployment
+`dpl_CW9tEiakjt2pWWbpWjJS2NqPd22j`, artifact
+`5c4b43957a7433cc44fc93a9fcac9001671e8ea409b06967ae9954e135a9226f`.
+The public HTML, service worker and JS/CSS assets (30 files) match the verified
+artifact byte-for-byte. Production remains `dpl_9ZnCWF1csVZzGARTjmAk5fCKXLEo`.
+
+Public demo WebKit smoke, authenticated admin in volunteer view, 150ms added per
+API request: mobile settings reopened in 1,411ms with seven requests; PC in
+1,905ms with nine requests (its profile/login-history reads remain). Neither read
+calendar, assignments, buildings or visit history. Simulated foreground after the
+two-minute cooldown made two requests and no loading frames at either size.
+No page errors or prohibited requests were recorded; both screenshots inspected.
+Service workers were blocked in this harness: this verifies the published app,
+not an installed iPhone's update transition. It is not a guarantee of those exact
+timings on every network.
 
 Rollback: set `VITE_SETTINGS_READ_DEMAND_ENABLED=false` and rebuild. This restores
 eager shared initialization/realtime reads; no database rollback is needed. The
