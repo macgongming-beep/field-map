@@ -1,7 +1,8 @@
 # First-connection restaurant and informal assignment recovery
 
 - Date: 2026-11-30
-- Status: demo deployed and verified; ready for follow-up review, not production approval.
+- Status: demo deployed and verified. Subsequent user-authorized production
+  rollout is recorded separately in 0208; the evidence below describes the demo.
 - Follows the withheld review in 0206. Production is not authorized by this work.
 - No migration, permission, write-path, layout, or new feature flag changes.
 

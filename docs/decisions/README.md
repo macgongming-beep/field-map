@@ -219,6 +219,7 @@ Demo follow-up: [0204 Fixed footer, missing reuse flags and next query targets](
 First connection: [0205 Calendar readiness catch-up and delayed assignment verification](0205-demo-calendar-first-connection-recovery.md)
 First-connection review: [0206 Missing restaurant/informal assignment catch-up](0206-first-connection-recovery-review.md) (production approval withheld).
 First-connection follow-up: [0207 Narrow assignment recovery and slow-response verification](0207-first-connection-resource-assignment-recovery.md) (demo only).
+First-connection rollout: [0208 Approved production release, verification and rollback](0208-calendar-first-connection-production.md).
 
 ```markdown
 # 제목
