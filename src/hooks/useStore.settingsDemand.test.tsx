@@ -47,6 +47,7 @@ function useRouteStore(path: string, role: Role = 'user', enabled = true) {
     undefined, undefined, { scope: 'none', entry: path }, { pathname: path, search: '', desktop: false })
 }
 beforeEach(() => {
+  vi.stubEnv('VITE_CALENDAR_INITIAL_RECOVERY_ENABLED', 'true')
   vi.stubEnv('VITE_SETTINGS_READ_DEMAND_ENABLED', 'true')
   vi.stubEnv('VITE_ENTRY_READ_DEMAND_ENABLED', 'false')
   vi.stubEnv('VITE_DEMO_MODE', 'false')
@@ -62,6 +63,116 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.restoreAllMocks() })
+
+const resourceCases = (['user', 'admin'] as const).flatMap(role =>
+  (['event_restaurant_assignments', 'event_informal_assignments'] as const).flatMap(table =>
+    [false, true].map(cancel => ({ role, table, cancel }))))
+function assignmentRows(table: string) {
+  const target = table === 'event_restaurant_assignments' ? 'building_id' : 'asset_id'
+  return { target, a: { id: 1, event_id: 1, user_name: 'Volunteer', [target]: 10 },
+    b: { id: 2, event_id: 1, user_name: 'Other team', [target]: 20 } }
+}
+function shownAssignments(store: ReturnType<typeof useStore>, table: string) {
+  return table === 'event_restaurant_assignments'
+    ? store.eventRestaurantAssignments.map(row => [row.userName, row.buildingId])
+    : store.eventInformalAssignments.map(row => [row.userName, row.assetId])
+}
+
+test.each(resourceCases)('connection recovery reconciles $table, $role, cancel=$cancel without unrelated resources', async ({ role, table, cancel }) => {
+  vi.stubEnv('VITE_ENTRY_READ_DEMAND_ENABLED', 'true')
+  const { a, b, target } = assignmentRows(table)
+  state.rows[table] = [a, b]
+  const { result } = renderHook(() => useRouteStore('/territory', role))
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  state.rows[table] = cancel ? [b] : [{ ...a, [target]: 30 }, b]
+  state.events = [event(1, cancel ? ['Other team'] : ['Volunteer', 'Other team'])]
+  state.reads = []
+  await act(async () => result.current.refetchSlices(['calendar'], { triggeredBy: 'realtime:calendar-ready' }))
+  expect(shownAssignments(result.current, table)).toEqual(cancel ? [['Other team', 20]] : [['Volunteer', 30], ['Other team', 20]])
+  expect(state.reads.filter(t => t === 'event_informal_assignments')).toHaveLength(1)
+  expect(state.reads.filter(t => t === 'event_restaurant_assignments')).toHaveLength(1)
+  expect(state.reads).not.toContain('informal_assets')
+  expect(state.reads).not.toContain('informal_groups')
+})
+
+test.each(resourceCases)('slow pre-connection $table cannot satisfy catch-up, $role, cancel=$cancel', async ({ role, table, cancel }) => {
+  vi.stubEnv('VITE_ENTRY_READ_DEMAND_ENABLED', 'true')
+  const { a, b, target } = assignmentRows(table)
+  state.rows[table] = [a, b]
+  let release!: () => void
+  state.holds[table] = new Promise(resolve => { release = resolve })
+  const { result } = renderHook(() => useRouteStore('/territory', role))
+  await waitFor(() => expect(state.reads).toContain(table))
+  state.rows[table] = cancel ? [b] : [{ ...a, [target]: 30 }, b]
+  delete state.holds[table]
+  let recovery!: Promise<void>
+  act(() => { recovery = result.current.refetchSlices(['calendar'], { triggeredBy: 'realtime:calendar-ready' }) })
+  await act(async () => {})
+  expect(state.reads.filter(t => t === table)).toHaveLength(1)
+  await act(async () => { release(); await recovery })
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(shownAssignments(result.current, table)).toEqual(cancel ? [['Other team', 20]] : [['Volunteer', 30], ['Other team', 20]])
+  expect(state.reads.filter(t => t === table)).toHaveLength(2)
+  expect(state.reads.filter(t => t === 'informal_assets')).toHaveLength(1)
+})
+
+test.each(['event_restaurant_assignments', 'event_informal_assignments'])('failed %s recovery preserves both lists, retry applies cancellation', async table => {
+  for (const name of ['event_restaurant_assignments', 'event_informal_assignments']) {
+    const { a, b } = assignmentRows(name); state.rows[name] = [a, b]
+  }
+  const { result } = renderHook(() => useRouteStore('/territory', 'admin'))
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  for (const name of ['event_restaurant_assignments', 'event_informal_assignments']) state.rows[name] = state.rows[name].slice(1)
+  state.fail = table
+  await act(async () => {
+    await expect(result.current.refetchSlices(['calendar'], { triggeredBy: 'realtime:calendar-ready' })).rejects.toThrow('Assignment data load failed')
+  })
+  for (const name of ['event_restaurant_assignments', 'event_informal_assignments']) expect(shownAssignments(result.current, name)).toEqual([['Volunteer', 10], ['Other team', 20]])
+  state.fail = ''
+  await act(async () => result.current.refetchSlices(['calendar'], { triggeredBy: 'realtime:calendar-ready' }))
+  for (const name of ['event_restaurant_assignments', 'event_informal_assignments']) expect(shownAssignments(result.current, name)).toEqual([['Other team', 20]])
+})
+
+test.each(['true', 'false'])('late assignment catch-up cannot resurrect cancellation after newer resources (shared guard %s)', async guard => {
+  vi.stubEnv('VITE_SHARED_READ_FRESHNESS_ENABLED', guard)
+  const table = 'event_restaurant_assignments'
+  const { a, b } = assignmentRows(table); state.rows[table] = [a, b]
+  const { result } = renderHook(() => useRouteStore('/territory', 'admin'))
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  state.reads = []
+  let release!: () => void
+  state.holds[table] = new Promise(resolve => { release = resolve })
+  let recovery!: Promise<void>
+  act(() => { recovery = result.current.refetchSlices(['calendar'], { triggeredBy: 'realtime:calendar-ready' }) })
+  const settled = recovery.catch(error => error)
+  await waitFor(() => expect(state.reads).toContain(table))
+  state.rows[table] = [b]; delete state.holds[table]
+  await act(async () => result.current.refetchSlices(['resources'], { triggeredBy: 'mutation:resources' }))
+  await act(async () => release())
+  expect((await settled).name).toBe('SupersededReadError')
+  expect(shownAssignments(result.current, table)).toEqual([['Other team', 20]])
+})
+
+test.each(['settings', 'logout'])('assignment recovery waiting for old resources stops on %s', async destination => {
+  const { result, rerender } = renderHook(({ path, enabled }) => useRouteStore(path, 'admin', enabled), {
+    initialProps: { path: '/territory', enabled: true },
+  })
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  let release!: () => void
+  state.holds.event_restaurant_assignments = new Promise(resolve => { release = resolve })
+  let old!: Promise<void>
+  act(() => { old = result.current.refetchSlices(['resources'], { triggeredBy: 'foreground' }) })
+  const oldSettled = old.catch(error => error)
+  await waitFor(() => expect(state.reads.filter(t => t === 'event_restaurant_assignments')).toHaveLength(2))
+  let recovery!: Promise<void>
+  act(() => { recovery = result.current.refetchSlices(['calendar'], { triggeredBy: 'realtime:calendar-ready' }) })
+  const settled = recovery.catch(error => error)
+  await act(async () => {})
+  rerender({ path: destination === 'settings' ? '/settings' : '/territory', enabled: destination !== 'logout' })
+  const reads = [...state.reads]
+  await act(async () => { release(); await oldSettled; await settled })
+  expect(state.reads).toEqual(reads)
+})
 
 test('an abandoned calendar startup cannot retry and supersede the new service read', async () => {
   vi.stubEnv('VITE_ENTRY_READ_DEMAND_ENABLED', 'true')

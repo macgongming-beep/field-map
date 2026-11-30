@@ -35,6 +35,7 @@ import { cardReadProjection } from './cardReadProjection'
 import { recipientCardScopeEnabled } from '../lib/recipientCardScope'
 import { supabase } from '../lib/supabase'
 import { trackFetch } from '../lib/perfTracker'
+import { calendarInitialRecoveryEnabled } from './calendarConnectionRecovery'
 import { withLoadDeadline } from '../lib/loadDeadline'
 import { retryVisitRecovery } from './retryVisitRecovery'
 import { msg } from '../lib/msg'
@@ -230,6 +231,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
     if (recipientToolEntry && recipientToolEntry !== recipientRouteEntry) setRecipientToolEntry(null)
   }, [recipientToolEntry, recipientRouteEntry])
   const sharedReadFreshness = sharedReadFreshnessEnabled()
+  const resourceFreshness = sharedReadFreshness || calendarInitialRecoveryEnabled()
   const sharedReadFailureGuard = sharedReadFailureGuardEnabled()
   const sharedReadVersions = useRef({ cards: 0, sessions: 0, resources: 0 }).current
   // Old callbacks retain their old owner even after another account enables the store.
@@ -242,10 +244,10 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
     return () => {
       sharedReadOwner.active = false
       ++sharedReadOwner.generation
+      ++sharedReadVersions.resources
       if (!sharedReadFreshness) return
       ++sharedReadVersions.cards
       ++sharedReadVersions.sessions
-      ++sharedReadVersions.resources
     }
   }, [sharedReadFreshness, sharedReadVersions, sharedReadOwner])
   const calendarScopeFeature = calendarWindowEnabled() && requestedCalendarScope !== undefined
@@ -385,6 +387,9 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
   const calendarReadVersion = useRef(0)
   const calendarReadsPending = useRef(0)
   const calendarReadsIdle = useRef(Promise.resolve())
+  const resourceReadsPending = useRef(0)
+  const resourceReadsIdle = useRef(Promise.resolve())
+  const resolveResourceReadsIdle = useRef<(() => void) | undefined>(undefined)
   const resolveCalendarReadsIdle = useRef<(() => void) | undefined>(undefined)
   const dirtyParticipantIds = useRef<Set<number> | null>(new Set())
   const participantLifecycle = useRef(0)
@@ -462,6 +467,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
     | 'serviceSessions'
     | 'calendar'
     | 'resources'
+    | 'eventAssignments'
     | 'informalGroups'
     | 'communication'
     | 'returnVisits'
@@ -860,7 +866,11 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
       }
 
       case 'resources': {
-        const version = sharedReadFreshness ? ++sharedReadVersions.resources : null
+        const version = resourceFreshness ? ++sharedReadVersions.resources : null
+        if (++resourceReadsPending.current === 1) {
+          resourceReadsIdle.current = new Promise(resolve => { resolveResourceReadsIdle.current = resolve })
+        }
+        try {
         const groupVersion = ++informalGroupReadVersion.current
         const [informalAssetsRes, eventInformalRes, eventRestaurantRes, informalGroupsRes] = await Promise.all([
           supabase.from('informal_assets').select('*').eq('archived', false).order('created_at', { ascending: false }),
@@ -869,7 +879,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
           supabase.from('informal_groups').select('*').order('position').order('created_at'),
         ])
 
-        if (version !== null && version !== sharedReadVersions.resources) throw new SupersededReadError('Resource read superseded')
+        if (version !== null && (!sharedReadOwner.active || version !== sharedReadVersions.resources)) throw new SupersededReadError('Resource read superseded')
         // Publish this related snapshot only after every required read succeeds.
         const resourceError = informalAssetsRes.error || eventInformalRes.error || eventRestaurantRes.error || informalGroupsRes.error
         if ((sharedReadFailureGuard || (recipientReader && personalMapRetentionEnabled())) && resourceError) throw new Error('Resource data load failed', { cause: resourceError })
@@ -892,6 +902,31 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
         if (informalAssetsRes.error || eventInformalRes.error || eventRestaurantRes.error || informalGroupsRes.error) {
           console.warn('v2 신 배정 모델 일부 미적용 — supabase/v2_assignment_model.sql 실행 필요')
         }
+        return approxBytes
+        } finally {
+          if (--resourceReadsPending.current === 0) resolveResourceReadsIdle.current?.()
+        }
+      }
+
+      case 'eventAssignments': {
+        // A snapshot started before subscription readiness cannot repair its gap.
+        // Wait for full resource readers, then fetch only the two assignment lists.
+        await withLoadDeadline((async () => {
+          while (resourceReadsPending.current) await resourceReadsIdle.current
+        })())
+        if (!sharedReadOwner.active) throw new SupersededReadError('Assignment connection owner disposed')
+        if (deferBusinessRefresh()) return 0
+        const version = ++sharedReadVersions.resources
+        const [informal, restaurant] = await withLoadDeadline(Promise.all([
+          supabase.from('event_informal_assignments').select('*'),
+          supabase.from('event_restaurant_assignments').select('*'),
+        ]))
+        if (!sharedReadOwner.active || version !== sharedReadVersions.resources) throw new SupersededReadError('Assignment read superseded')
+        if (informal.error || restaurant.error) throw new Error('Assignment data load failed', { cause: informal.error || restaurant.error })
+        measure(informal.data)
+        measure(restaurant.data)
+        setEventInformalAssignments((informal.data as RawEventInformalAssignment[]).map(toEventInformalAssignment))
+        setEventRestaurantAssignments((restaurant.data as RawEventRestaurantAssignment[]).map(toEventRestaurantAssignment))
         return approxBytes
       }
 
@@ -1008,7 +1043,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
         return approxBytes
       }
     }
-  }, [recipientReader, recipientUser, role, calendarScopeFeature, sessionUserName, scopedHistories, publishCalendarEvents, publishScopedCalendar, historyRecovery, historyCoverage, queuedVisitRefresh, demandBuildings, sharedReadFreshness, sharedReadVersions, sharedReadOwner, sharedReadFailureGuard, settingsDemand, entryDemand])
+  }, [recipientReader, recipientUser, role, calendarScopeFeature, sessionUserName, scopedHistories, publishCalendarEvents, publishScopedCalendar, historyRecovery, historyCoverage, queuedVisitRefresh, demandBuildings, sharedReadFreshness, resourceFreshness, sharedReadVersions, sharedReadOwner, sharedReadFailureGuard, settingsDemand, entryDemand, deferBusinessRefresh])
 
   type NavigationCalendarProof = { scope: string; epoch: number; version: number }
   const calendarNavigationRequest = useRef(0)
@@ -1046,6 +1081,11 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
       entryPlan?: 'calendar' | 'service' },
   ): Promise<void> => {
     if (options?.triggeredBy?.startsWith('realtime:') && deferBusinessRefresh()) return Promise.resolve()
+    // All callers of readiness recovery must reconcile non-card assignments too.
+    if (options?.triggeredBy === 'realtime:calendar-ready' && slices.includes('calendar')
+      && !slices.includes('resources') && !slices.includes('eventAssignments')) {
+      slices = [...slices, 'eventAssignments']
+    }
     // Navigation can reuse recently read months; writes/recovery/manual refresh
     // invalidate every month, including those not currently visible.
     const invalidatesCalendar = options?.triggeredBy !== 'navigation:calendar'
@@ -1288,6 +1328,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
     let reusedTerritoryRead = false
     let historiesRecovered = false
     const read = (slice: Slice) => {
+      if (slice === 'eventAssignments') return fetchSlice(slice)
       if (slice === 'calendar' && options?.triggeredBy === 'realtime:calendar-ready') {
         // A pre-subscription snapshot cannot repair changes missed while joining.
         // Settle it first, then read again; never reuse its response as recovery.

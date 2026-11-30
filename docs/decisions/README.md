@@ -218,6 +218,7 @@ Production footer regression: [0203 Layout-only rollback](0203-production-bottom
 Demo follow-up: [0204 Fixed footer, missing reuse flags and next query targets](0204-demo-fixed-navigation-and-read-audit.md)
 First connection: [0205 Calendar readiness catch-up and delayed assignment verification](0205-demo-calendar-first-connection-recovery.md)
 First-connection review: [0206 Missing restaurant/informal assignment catch-up](0206-first-connection-recovery-review.md) (production approval withheld).
+First-connection follow-up: [0207 Narrow assignment recovery and slow-response verification](0207-first-connection-resource-assignment-recovery.md) (demo only).
 
 ```markdown
 # 제목

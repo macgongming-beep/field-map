@@ -6,7 +6,7 @@ import { SupersededReadError } from './supersededRead'
 import { calendarReadScope, calendarWindowEnabled } from './calendarReadScope'
 import { useCalendarRealtime } from './useCalendarRealtime'
 
-const state = vi.hoisted(() => ({ rpc: vi.fn(), probe: vi.fn(), callbacks: new Map<string, (payload?: unknown) => void>(), participants: vi.fn(), scoped: vi.fn(), reads: [] as string[], events: [] as unknown[], assignments: [] as unknown[], failure: '', pendingFull: null as Promise<unknown> | null, pendingResource: null as Promise<unknown> | null }))
+const state = vi.hoisted(() => ({ rpc: vi.fn(), probe: vi.fn(), callbacks: new Map<string, (payload?: unknown) => void>(), participants: vi.fn(), scoped: vi.fn(), reads: [] as string[], events: [] as unknown[], assignments: [] as unknown[], resources: {} as Record<string, unknown[]>, failure: '', pendingFull: null as Promise<unknown> | null, pendingResource: null as Promise<unknown> | null }))
 vi.mock('./calendarParticipants', () => ({ readCalendarParticipants: state.participants }))
 vi.mock('./calendarReadScope', async importOriginal => ({ ...await importOriginal<typeof import('./calendarReadScope')>(), readScopedCalendar: state.scoped }))
 vi.mock('../lib/supabase', () => ({ supabase: {
@@ -35,7 +35,7 @@ vi.mock('../lib/supabase', () => ({ supabase: {
       state.reads.push(table)
       if (table === 'informal_assets' && state.pendingResource) return state.pendingResource.then(resolve)
       if (table === 'calendar_events' && state.pendingFull) { const pending = state.pendingFull; state.pendingFull = null; return pending.then(resolve) }
-      return Promise.resolve({ data: lookup || table === 'event_participants' ? [{ id: 1 }] : table === 'calendar_events' ? state.events : table === 'event_card_assignments' ? state.assignments : [], error: table === state.failure ? new Error('offline') : null }).then(resolve)
+      return Promise.resolve({ data: lookup || table === 'event_participants' ? [{ id: 1 }] : table === 'calendar_events' ? state.events : table === 'event_card_assignments' ? state.assignments : state.resources[table] ?? [], error: table === state.failure ? new Error('offline') : null }).then(resolve)
     }
     return q
   },
@@ -43,13 +43,19 @@ vi.mock('../lib/supabase', () => ({ supabase: {
 const old = { id: 1, event_date: '2026-08-02', title: 'Old', time: '10:00', event_participants: [{ user_name: 'A', role: '신청' }] }
 beforeEach(() => { state.reads = []; state.events = [old]; state.assignments = []; state.failure = ''; state.pendingFull = null; state.pendingResource = null; state.participants.mockReset().mockResolvedValue(new Map()); state.scoped.mockReset().mockResolvedValue([]); vi.stubEnv('VITE_DEMO_MODE', 'true'); vi.stubEnv('VITE_CALENDAR_WINDOW_ENABLED', undefined) })
 afterEach(() => { cleanup(); state.callbacks.clear(); vi.useRealTimers(); vi.unstubAllEnvs() })
-beforeEach(()=>state.rpc.mockReset().mockResolvedValue({data:null,error:null}))
+beforeEach(()=>{ state.resources = {}; state.rpc.mockReset().mockResolvedValue({data:null,error:null}) })
 
 test.each(['window:2026-08-01:2026-08-31', 'service:["A","2026-08-02",null]'].flatMap(scope =>
   [false, true].flatMap(slow => [false, true].map(cancel => ({ scope, slow, cancel }))),
 ))('connection gap recovers shared teams: $scope slow=$slow cancel=$cancel', async ({ scope, slow, cancel }) => {
   vi.stubEnv('VITE_CALENDAR_INITIAL_RECOVERY_ENABLED', 'true')
   vi.stubEnv('VITE_CALENDAR_NAVIGATION_REUSE_ENABLED', 'true')
+  const resourceRows = [
+    { id: 1, event_id: 1, user_name: 'A', asset_id: 10, building_id: 10 },
+    { id: 2, event_id: 1, user_name: 'B', asset_id: 20, building_id: 20 },
+  ]
+  state.resources.event_informal_assignments = resourceRows
+  state.resources.event_restaurant_assignments = resourceRows
   const before = { id: 1, date: '2026-08-02', applicants: ['A', 'B'], cardAssignments: [
     { userName: 'A', assignedCardIds: [10] }, { userName: 'B', assignedCardIds: [20] },
   ] }
@@ -68,6 +74,9 @@ test.each(['window:2026-08-01:2026-08-31', 'service:["A","2026-08-02",null]'].fl
   })
   await waitFor(() => expect(state.scoped).toHaveBeenCalledTimes(1))
   if (!slow) await waitFor(() => expect(result.current.loading).toBe(false))
+  const changed = cancel ? [resourceRows[1]] : [{ ...resourceRows[0], asset_id: 30, building_id: 30 }, resourceRows[1]]
+  state.resources.event_informal_assignments = changed
+  state.resources.event_restaurant_assignments = changed
   // No row signal is delivered for the write that happened before subscribing.
   act(() => state.callbacks.get('system')!({ extension: 'postgres_changes', status: 'ok' }))
   if (slow) {
@@ -77,6 +86,11 @@ test.each(['window:2026-08-01:2026-08-31', 'service:["A","2026-08-02",null]'].fl
   }
   await waitFor(() => expect(result.current.calendarEvents).toEqual([after]))
   await waitFor(() => expect(result.current.loading).toBe(false))
+  await waitFor(() => expect(result.current.eventRestaurantAssignments.map(row => [row.userName, row.buildingId]))
+    .toEqual(cancel ? [['B', 20]] : [['A', 30], ['B', 20]]))
+  expect(result.current.eventInformalAssignments.map(row => [row.userName, row.assetId]))
+    .toEqual(cancel ? [['B', 20]] : [['A', 30], ['B', 20]])
+  expect(state.reads.filter(table => table === 'informal_assets')).toHaveLength(1)
   expect(state.scoped).toHaveBeenCalledTimes(2)
   expect(errors).toEqual([])
   act(() => state.callbacks.get('system')!({ extension: 'postgres_changes', status: 'ok' }))

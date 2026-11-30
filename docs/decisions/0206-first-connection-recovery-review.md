@@ -64,3 +64,7 @@ Private reproduction: `backups/calendar-first-review-20261130/`.
   may change that cost.
 
 Keep production unchanged until the follow-up is verified and reviewed.
+
+Follow-up: 0207 implements the narrow assignment repair and adds regression,
+mutation and actual demo DB/realtime evidence. This does not retroactively
+change the above review result or authorize production deployment.
