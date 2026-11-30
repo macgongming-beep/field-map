@@ -1,23 +1,102 @@
 import { act, cleanup, renderHook } from '@testing-library/react'
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { useCalendarRealtime } from './useCalendarRealtime'
 
-const state = vi.hoisted(() => ({ callbacks: new Map<string, (payload?: unknown) => void>(), remove: vi.fn(), recovery: () => {} }))
+const state = vi.hoisted(() => ({ callbacks: new Map<string, (payload?: unknown) => void>(), remove: vi.fn(), recovery: () => {}, status: (_status: string) => {} }))
 vi.mock('../lib/realtimeRecovery', () => ({ subscribeWithRecovery: (_channel: unknown, recover: () => void) => { state.recovery = recover } }))
 vi.mock('../lib/supabase', () => ({ supabase: {
   channel: () => {
     const channel = {
-      on: (_kind: string, filter: { table: string }, callback: () => void) => {
-        state.callbacks.set(filter.table, callback)
+      on: (kind: string, filter: { table: string }, callback: () => void) => {
+        state.callbacks.set(kind === 'system' ? 'system' : filter.table, callback)
         return channel
       },
-      subscribe: vi.fn(),
+      subscribe: (callback: (status: string) => void) => { state.status = callback; return channel },
     }
     return channel
   },
   removeChannel: state.remove,
 } }))
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllEnvs(); state.callbacks.clear(); vi.clearAllMocks() })
+beforeEach(() => vi.stubEnv('VITE_CALENDAR_INITIAL_RECOVERY_ENABLED', 'false'))
+
+test.each([
+  ['true', undefined, true], ['false', undefined, false],
+  ['true', 'false', false], ['false', 'true', true], ['false', 'false', false],
+] as const)('connection recovery gate demo=%s flag=%s', (demo, flag, enabled) => {
+  vi.stubEnv('VITE_DEMO_MODE', demo)
+  vi.stubEnv('VITE_CALENDAR_INITIAL_RECOVERY_ENABLED', flag)
+  vi.useFakeTimers()
+  const changed = vi.fn()
+  renderHook(() => useCalendarRealtime(changed))
+  expect(state.callbacks.has('system')).toBe(enabled)
+  act(() => {
+    state.status('SUBSCRIBED')
+    vi.advanceTimersByTime(2000)
+  })
+  expect(changed).not.toHaveBeenCalled()
+  act(() => {
+    state.callbacks.get('system')?.({ extension: 'postgres_changes', status: 'ok' })
+    vi.advanceTimersByTime(2000)
+  })
+  expect(changed).toHaveBeenCalledTimes(enabled ? 1 : 0)
+  if (enabled) expect(changed).toHaveBeenCalledWith(undefined, 'connection-ready')
+})
+
+test('ready connection batches assignment signals, ignores duplicates and catches up after reconnect', () => {
+  vi.stubEnv('VITE_CALENDAR_INITIAL_RECOVERY_ENABLED', 'true')
+  vi.stubEnv('VITE_CALENDAR_NAVIGATION_REUSE_ENABLED', 'true')
+  vi.useFakeTimers()
+  const changed = vi.fn(), participants = vi.fn(), invalidate = vi.fn()
+  renderHook(() => useCalendarRealtime(changed, { onParticipants: participants, invalidate }))
+  const system = state.callbacks.get('system')!
+  act(() => {
+    system({ extension: 'presence', status: 'ok' })
+    system({ extension: 'postgres_changes', status: 'error' })
+    vi.advanceTimersByTime(3000)
+  })
+  expect(changed).not.toHaveBeenCalled()
+  act(() => {
+    system({ extension: 'postgres_changes', status: 'ok' })
+    system({ extension: 'postgres_changes', status: 'ok' })
+    state.callbacks.get('event_participants')!({ new: { event_id: 7 } })
+    state.callbacks.get('event_card_assignments')!()
+    vi.advanceTimersByTime(2000)
+  })
+  expect(changed).toHaveBeenCalledExactlyOnceWith(undefined, 'connection-ready')
+  expect(invalidate).toHaveBeenCalled()
+  expect(participants).not.toHaveBeenCalled()
+  act(() => {
+    state.status('SUBSCRIBED')
+    system({ extension: 'postgres_changes', status: 'ok' })
+    vi.advanceTimersByTime(2000)
+  })
+  expect(changed).toHaveBeenCalledTimes(1)
+  act(() => {
+    state.status('CHANNEL_ERROR'); state.status('SUBSCRIBED')
+    vi.advanceTimersByTime(2000)
+  })
+  expect(changed).toHaveBeenCalledTimes(1)
+  act(() => { system({ extension: 'postgres_changes', status: 'ok' }); vi.advanceTimersByTime(2000) })
+  expect(changed).toHaveBeenCalledTimes(2)
+})
+
+test.each([false, true])('late connection/pending recovery does not survive logout (pending=%s)', pending => {
+  vi.stubEnv('VITE_CALENDAR_INITIAL_RECOVERY_ENABLED', 'true')
+  vi.useFakeTimers()
+  const old = vi.fn(), next = vi.fn()
+  const { rerender } = renderHook(({ enabled, changed }) => useCalendarRealtime(changed, { enabled }), {
+    initialProps: { enabled: true, changed: old },
+  })
+  const system = state.callbacks.get('system')!
+  if (pending) act(() => system({ extension: 'postgres_changes', status: 'ok' }))
+  rerender({ enabled: false, changed: next })
+  act(() => { system({ extension: 'postgres_changes', status: 'ok' }); vi.advanceTimersByTime(5000) })
+  expect(old).not.toHaveBeenCalled(); expect(next).not.toHaveBeenCalled()
+  rerender({ enabled: true, changed: next })
+  act(() => { state.callbacks.get('system')!({ extension: 'postgres_changes', status: 'ok' }); vi.advanceTimersByTime(2000) })
+  expect(next).toHaveBeenCalledExactlyOnceWith(undefined, 'connection-ready')
+})
 
 test.each(['true','false'])('production group roster signal stays targeted with navigation reuse=%s', async flag => {
   vi.stubEnv('VITE_DEMO_MODE', 'false')

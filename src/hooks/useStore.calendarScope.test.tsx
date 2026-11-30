@@ -12,7 +12,7 @@ vi.mock('./calendarReadScope', async importOriginal => ({ ...await importOrigina
 vi.mock('../lib/supabase', () => ({ supabase: {
   channel: () => {
     const channel = {
-      on: (_kind: string, filter: { table: string }, callback: () => void) => { state.callbacks.set(filter.table, callback); return channel },
+      on: (kind: string, filter: { table: string }, callback: () => void) => { state.callbacks.set(kind === 'system' ? 'system' : filter.table, callback); return channel },
       subscribe: vi.fn(),
     }
     return channel
@@ -44,6 +44,60 @@ const old = { id: 1, event_date: '2026-08-02', title: 'Old', time: '10:00', even
 beforeEach(() => { state.reads = []; state.events = [old]; state.assignments = []; state.failure = ''; state.pendingFull = null; state.pendingResource = null; state.participants.mockReset().mockResolvedValue(new Map()); state.scoped.mockReset().mockResolvedValue([]); vi.stubEnv('VITE_DEMO_MODE', 'true'); vi.stubEnv('VITE_CALENDAR_WINDOW_ENABLED', undefined) })
 afterEach(() => { cleanup(); state.callbacks.clear(); vi.useRealTimers(); vi.unstubAllEnvs() })
 beforeEach(()=>state.rpc.mockReset().mockResolvedValue({data:null,error:null}))
+
+test.each(['window:2026-08-01:2026-08-31', 'service:["A","2026-08-02",null]'].flatMap(scope =>
+  [false, true].flatMap(slow => [false, true].map(cancel => ({ scope, slow, cancel }))),
+))('connection gap recovers shared teams: $scope slow=$slow cancel=$cancel', async ({ scope, slow, cancel }) => {
+  vi.stubEnv('VITE_CALENDAR_INITIAL_RECOVERY_ENABLED', 'true')
+  vi.stubEnv('VITE_CALENDAR_NAVIGATION_REUSE_ENABLED', 'true')
+  const before = { id: 1, date: '2026-08-02', applicants: ['A', 'B'], cardAssignments: [
+    { userName: 'A', assignedCardIds: [10] }, { userName: 'B', assignedCardIds: [20] },
+  ] }
+  const after = { ...before, applicants: cancel ? ['B'] : ['A', 'B'], cardAssignments: cancel
+    ? [before.cardAssignments[1]] : [{ userName: 'A', assignedCardIds: [30] }, before.cardAssignments[1]] }
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  state.scoped.mockImplementationOnce(async () => { if (slow) await gate; return [before] }).mockResolvedValue([after])
+  const errors: unknown[] = []
+  const { result } = renderHook(() => {
+    const store = useStore(true, 'leader', undefined, scope)
+    useCalendarRealtime((updatedEventIds, reason) => {
+      void store.refetchSlices(['calendar'], { triggeredBy: reason === 'connection-ready' ? 'realtime:calendar-ready' : 'realtime:calendar', updatedEventIds }).catch(error => errors.push(error))
+    }, { debounceMs: 0, invalidate: store.invalidateCalendarCache })
+    return store
+  })
+  await waitFor(() => expect(state.scoped).toHaveBeenCalledTimes(1))
+  if (!slow) await waitFor(() => expect(result.current.loading).toBe(false))
+  // No row signal is delivered for the write that happened before subscribing.
+  act(() => state.callbacks.get('system')!({ extension: 'postgres_changes', status: 'ok' }))
+  if (slow) {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
+    expect(state.scoped).toHaveBeenCalledTimes(1)
+    await act(async () => release())
+  }
+  await waitFor(() => expect(result.current.calendarEvents).toEqual([after]))
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(state.scoped).toHaveBeenCalledTimes(2)
+  expect(errors).toEqual([])
+  act(() => state.callbacks.get('system')!({ extension: 'postgres_changes', status: 'ok' }))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
+  expect(state.scoped).toHaveBeenCalledTimes(2)
+})
+
+test('connection catch-up failure keeps prior data and can be retried without resurrecting cancelled teams', async () => {
+  const before = { id: 1, date: '2026-08-02', applicants: ['A', 'B'], cardAssignments: [] }
+  state.scoped.mockResolvedValue([before])
+  const { result } = renderHook(() => useStore(true, 'admin', undefined, 'window:2026-08-01:2026-08-31'))
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  state.scoped.mockRejectedValueOnce(new Error('offline'))
+  await act(async () => { await expect(result.current.refetchSlices(['calendar'], { triggeredBy: 'realtime:calendar-ready' })).rejects.toThrow('offline') })
+  expect(result.current.calendarEvents).toEqual([before])
+  expect(result.current.calendarReadError).toBe(true)
+  state.scoped.mockResolvedValue([{ ...before, applicants: ['B'] }])
+  await act(async () => result.current.retryCalendarRead())
+  expect(result.current.calendarEvents[0].applicants).toEqual(['B'])
+  expect(result.current.calendarReadError).toBe(false)
+})
 
 test('assignment conflict replaces one event in a date-window snapshot without a full calendar reload',async()=>{
   vi.stubEnv('VITE_SUPABASE_URL','https://itjlykpjmlcvanqpmkmc.supabase.co')

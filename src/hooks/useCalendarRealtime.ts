@@ -15,16 +15,18 @@ import { calendarNavigationReuseEnabled } from './calendarNavigationCache'
 import { groupServiceEnabled } from '../features/groupService/model'
 import { notifyGroupParticipantsChanged } from '../features/groupService/participantChanges'
 import { calendarTerritoryRefreshEnabled } from './calendarTerritoryRefresh'
+import { calendarInitialRecoveryEnabled, subscribeCalendarConnection } from './calendarConnectionRecovery'
 
 type ParticipantSignal = { new?: { event_id?: unknown }; old?: { event_id?: unknown } }
 
 export function useCalendarRealtime(
-  onChange: (updatedEventIds?: number[]) => void,
+  onChange: (updatedEventIds?: number[], reason?: 'connection-ready') => void,
   options?: { enabled?: boolean; debounceMs?: number; invalidate?: () => void;
     onParticipants?: (eventIds: number[] | null) => void },
 ) {
   const enabled = options?.enabled !== false
   const debounceMs = options?.debounceMs ?? 2000  // 연속 이벤트 묶음 처리
+  const initialRecovery = calendarInitialRecoveryEnabled()
 
   // 콜백 ref로 클로저 갱신 비용 줄임
   const cbRef = useRef(onChange)
@@ -36,6 +38,8 @@ export function useCalendarRealtime(
     if (!enabled) return
 
     let pending: ReturnType<typeof setTimeout> | null = null
+    let active = true
+    let connectionRecovery = false
     let broad = false
     let needsTerritory = false
     const calendarUpdates = new Set<number>()
@@ -43,11 +47,14 @@ export function useCalendarRealtime(
     const participantIds = new Set<number>()
     const groupChanges = new Set<number>()
     const schedule = () => {
+      if (!active) return
       if (calendarNavigationReuseEnabled()) optionsRef.current?.invalidate?.()
       if (pending) clearTimeout(pending)
       pending = setTimeout(() => {
         pending = null
         const all = broad
+        const connection = connectionRecovery
+        connectionRecovery = false
         const updates = !needsTerritory && calendarUpdates.size ? [...calendarUpdates] : undefined
         const ids = unknownParticipant ? null : [...participantIds]
         broad = false
@@ -59,7 +66,8 @@ export function useCalendarRealtime(
           notifyGroupParticipantsChanged([...groupChanges])
           groupChanges.clear()
         }
-        if (all) cbRef.current(updates)
+        if (connection) cbRef.current(undefined, 'connection-ready')
+        else if (all) cbRef.current(updates)
         else optionsRef.current?.onParticipants?.(ids)
       }, debounceMs)
     }
@@ -104,14 +112,20 @@ export function useCalendarRealtime(
       })
     }
     // 재연결 시 끊긴 동안 놓친 일정 변경 catch-up
-    subscribeWithRecovery(channel, () => {
+    const recover = () => {
+      if (!active) return
       if (groupServiceEnabled()) notifyGroupParticipantsChanged(null)
-      cbRef.current()
-    })
+      if (initialRecovery) { connectionRecovery = true; trigger() }
+      else cbRef.current()
+    }
+    const stopConnection = initialRecovery ? subscribeCalendarConnection(channel, recover) : undefined
+    if (!initialRecovery) subscribeWithRecovery(channel, recover)
 
     return () => {
+      active = false
+      stopConnection?.()
       if (pending) clearTimeout(pending)
       supabase.removeChannel(channel)
     }
-  }, [enabled, debounceMs])
+  }, [enabled, debounceMs, initialRecovery])
 }

@@ -216,6 +216,7 @@ Post-confirmation cleanup: [0201 Remove obsolete navigation workarounds](0201-bo
 Demand release: [0202 Integrated review, gates and verification](0202-demand-release-review.md)
 Production footer regression: [0203 Layout-only rollback](0203-production-bottom-nav-rollback.md)
 Demo follow-up: [0204 Fixed footer, missing reuse flags and next query targets](0204-demo-fixed-navigation-and-read-audit.md)
+First connection: [0205 Calendar readiness catch-up and delayed assignment verification](0205-demo-calendar-first-connection-recovery.md)
 
 ```markdown
 # 제목

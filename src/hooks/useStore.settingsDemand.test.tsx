@@ -178,7 +178,7 @@ test('an unchanged settings round trip preserves the complete snapshot without a
   expect(result.current.calendarEvents).toHaveLength(1)
 })
 
-test.each(['realtime:calendar', 'realtime:place-deletion-recovery', 'realtime:unit-created-recovery', 'participants'])('%s on settings defers reads, then reconciles cancellation and the other team', async trigger => {
+test.each(['realtime:calendar-ready', 'realtime:calendar', 'realtime:place-deletion-recovery', 'realtime:unit-created-recovery', 'participants'])('%s on settings defers reads, then reconciles cancellation and the other team', async trigger => {
   const { result, rerender } = renderHook(({ path }) => useRouteStore(path), { initialProps: { path: '/' } })
   await waitFor(() => expect(result.current.loading).toBe(false))
   rerender({ path: '/settings' }); state.reads = []
@@ -197,6 +197,57 @@ test.each(['realtime:calendar', 'realtime:place-deletion-recovery', 'realtime:un
   await act(async () => { release(); await state.hold })
   await waitFor(() => expect(result.current.loading).toBe(false))
   expect(result.current.calendarEvents[0].applicants).toEqual(['Other team'])
+})
+
+test.each<Role>(['user', 'leader', 'admin'])('%s full snapshot before connection readiness cannot stand in for catch-up', async role => {
+  state.assignments = [{ id: 1, event_id: 1, user_name: 'Volunteer', assigned_card_id: 10 },
+    { id: 2, event_id: 1, user_name: 'Other team', assigned_card_id: 20 }]
+  let release!: () => void
+  state.hold = new Promise(resolve => { release = resolve })
+  const { result } = renderHook(() => useRouteStore('/', role))
+  await waitFor(() => expect(state.reads).toContain('calendar_events'))
+  state.hold = null; state.events = [event(1, ['Other team'])]; state.assignments = state.assignments.slice(1)
+  let recovery!: Promise<void>
+  act(() => { recovery = result.current.refetchSlices(['calendar'], { triggeredBy: 'realtime:calendar-ready' }) })
+  await act(async () => { release(); await recovery })
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(result.current.calendarEvents[0].applicants).toEqual(['Other team'])
+  expect(result.current.calendarEvents[0].cardAssignments.map(row => row.assignedCardIds)).toEqual([[20]])
+  expect(state.reads.filter(table => table === 'calendar_events')).toHaveLength(2)
+})
+
+test('recipient connection catch-up waits for a slow lightweight calendar without restarting startup', async () => {
+  vi.stubEnv('VITE_ENTRY_READ_DEMAND_ENABLED', 'true')
+  let release!: () => void
+  state.hold = new Promise(resolve => { release = resolve })
+  const { result } = renderHook(() => useRouteStore('/calendar'))
+  await waitFor(() => expect(state.reads).toContain('calendar_events'))
+  state.hold = null; state.events = [event(1, ['Other team'])]
+  let recovery!: Promise<void>
+  act(() => { recovery = result.current.refetchSlices(['calendar'], { triggeredBy: 'realtime:calendar-ready' }) })
+  await act(async () => {})
+  expect(state.reads.filter(table => table === 'calendar_events')).toHaveLength(1)
+  await act(async () => { release(); await recovery })
+  await waitFor(() => expect(result.current.entryRead?.screenReady).toBe(true))
+  expect(result.current.calendarEvents[0].applicants).toEqual(['Other team'])
+  expect(state.reads.filter(table => table === 'calendar_events')).toHaveLength(2)
+  expect(state.reads.filter(table => table === 'special_periods')).toHaveLength(1)
+})
+
+test.each<Role>(['user', 'admin'])('%s queued connection recovery stops after logout', async role => {
+  let release!: () => void
+  state.hold = new Promise(resolve => { release = resolve })
+  const { result, rerender } = renderHook(({ enabled }) => useRouteStore('/', role, enabled), { initialProps: { enabled: true } })
+  await waitFor(() => expect(state.reads).toContain('calendar_events'))
+  let recovery!: Promise<void>
+  act(() => { recovery = result.current.refetchSlices(['calendar'], { triggeredBy: 'realtime:calendar-ready' }) })
+  // Attach rejection handling before releasing the disposed owner.
+  const settled = recovery.catch(error => error)
+  rerender({ enabled: false })
+  const reads = [...state.reads]
+  await act(async () => { release(); await settled })
+  expect(state.reads).toEqual(reads)
+  expect(result.current.calendarEvents).toEqual([])
 })
 
 test('failed deferred recovery preserves data but never declares it fresh; retry applies deletion', async () => {

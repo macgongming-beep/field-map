@@ -1080,6 +1080,11 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
       const independent = options?.entryPlan === 'service'
         ? slices.filter(slice => ['resources', 'serviceSessions', 'returnVisits', 'system'].includes(slice)) : []
       const work = async () => {
+        if (options?.triggeredBy === 'realtime:calendar-ready') {
+          while (calendarReadsPending.current) await calendarReadsIdle.current
+          if (!sharedReadOwner.active) throw new SupersededReadError('Calendar connection owner disposed')
+          if (deferBusinessRefresh()) return
+        }
         if (options?.navigationScope && (!sharedReadOwner.active || options.navigationScope !== calendarScopeRef.current
           || options.navigationRequest !== calendarNavigationRequest.current)) return
         if (options?.triggeredBy === 'navigation:personal-map' && !sharedReadOwner.active) return
@@ -1283,6 +1288,16 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
     let reusedTerritoryRead = false
     let historiesRecovered = false
     const read = (slice: Slice) => {
+      if (slice === 'calendar' && options?.triggeredBy === 'realtime:calendar-ready') {
+        // A pre-subscription snapshot cannot repair changes missed while joining.
+        // Settle it first, then read again; never reuse its response as recovery.
+        return (async () => {
+          while (calendarReadsPending.current) await calendarReadsIdle.current
+          if (!sharedReadOwner.active) throw new SupersededReadError('Calendar connection owner disposed')
+          if (deferBusinessRefresh()) return 0
+          return fetchSlice(slice)
+        })()
+      }
       if (!share) return fetchSlice(slice, slice === 'cardBoundaries' && options?.triggeredBy === 'mutation:cardBoundaries', false, options?.strictGroups)
       const existing = recoveryReads.get(slice)
       // A sessions-only visits read cannot replace histories unless this caller recovered them.
