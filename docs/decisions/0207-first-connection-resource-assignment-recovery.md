@@ -1,7 +1,7 @@
 # First-connection restaurant and informal assignment recovery
 
 - Date: 2026-11-30
-- Status: demo candidate verified; publication recorded below when complete.
+- Status: demo deployed and verified; ready for follow-up review, not production approval.
 - Follows the withheld review in 0206. Production is not authorized by this work.
 - No migration, permission, write-path, layout, or new feature flag changes.
 
@@ -100,3 +100,35 @@ value restores legacy first-connect behavior and reopens the known gap. Keep
 Evidence: `backups/calendar-assignments-20261130/` (private, not committed).
 Production remains `dpl_2bjBJedjN6ee4kawo5r7wgCq9Jyn`.
 Separate review and authorization are required before production rollout.
+
+## Published demo and browser checks
+
+- Code: `f783bd8`.
+- Deployment: `dpl_7j9byvacUb41HYRXzsVtYHPqr6m6`.
+- Build: `20261130125418`.
+- Artifact: `b8e23b8c22e6175bb769f68fd3525373a96377abb576b3ed7fd5f3f274501617`.
+- All 31 public HTML/worker/manifest/JS/CSS files match the verified artifact.
+- Production deployment ID is unchanged; no remote flags changed in this work.
+- Compiled-candidate WebKit at 390x844 covers actual volunteer login plus
+  administrator/leader views and two tab circuits. Public-demo WebKit repeats
+  leader-view cold My Service/Zone and Home/Calendar/My Service/Zone/Settings.
+  API responses succeed, no page errors or prohibited business writes occur,
+  and fixed-footer top/bottom checks pass. Screenshots were inspected. This
+  does not claim a physical iPhone test or a separate leader-account login.
+
+| Settled cold entry | 0205 | This repair |
+| --- | ---: | ---: |
+| Volunteer My Service | 34 | 36 |
+| Leader-view My Service | 23 | 25 |
+| Leader-view Zone | 29 | 31 |
+
+Volunteer Calendar/My Service on the second circuit each issue zero requests.
+No building/history requests occur on those volunteer lightweight screens.
+The first all-role browser run overlapped intentional live fixture writes, so
+its volunteer request totals are not used as a no-change baseline. A separate
+post-cleanup volunteer run (`audit-after-user/result.json`) supplies the table.
+The two-second catch-up debounce is included by waiting for PostgreSQL readiness
+and at least 3.5 seconds of network quiet before changing phases.
+
+Review these commits together with 0205/0206; this verification record is from
+the implementing agent, not a claim of independent external approval.
