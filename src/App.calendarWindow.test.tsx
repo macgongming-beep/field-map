@@ -12,10 +12,11 @@ import { SupersededReadError } from './hooks/supersededRead'
 const state = vi.hoisted(() => ({
   ready: true, scope: '', sessionUser: undefined as string | undefined, role: '', mounts: 0, shellMounts: 0, noticeMounts: 0,
   mapRequest: undefined as { key: string; kind: string } | undefined, mapReady: true, mapError: false, retryMap: vi.fn(),
+  storeRoute: undefined as { pathname: string; search: string } | undefined,
   moduleRequests: 0, moduleReady: 0, moduleReject: false, storeLoading: false, storeError: null as string | null, recipientBaseReady: false,
   buildingReady: true, buildingError: false, buildingScope: undefined as string | undefined, retryBuilding: vi.fn(async () => {}),
   auth: { user: { id: 1, name: 'Admin', role: 'admin' } as { id: number; name: string; role: string } | null, allUsers: [], loading: false },
-  refetchSlices: vi.fn(), syncCreatedUnits: vi.fn(), captureException: vi.fn(),
+  refetchSlices: vi.fn(), syncCreatedUnits: vi.fn(), captureException: vi.fn(), deferBusinessRefresh: vi.fn(() => false),
   unitCreated: null as null | ((ids: number[]) => void), unitRecover: null as null | (() => void),
 }))
 vi.mock('./lib/sentry', () => ({ Sentry: { captureException: state.captureException } }))
@@ -30,17 +31,18 @@ vi.mock('./lib/sharedModuleLoader', async importOriginal => {
   } }
 })
 vi.mock('./hooks/useAuth', () => ({ useAuth: () => state.auth }))
-vi.mock('./hooks/useStore', () => ({ useStore: (_enabled: boolean, role: string, _user: string, scope: string, sessionUser?: string, buildingScope?: string, mapRequest?: { key: string; kind: string }) => {
+vi.mock('./hooks/useStore', () => ({ useStore: (_enabled: boolean, role: string, _user: string, scope: string, sessionUser?: string, buildingScope?: string, mapRequest?: { key: string; kind: string }, _recipientBuildings?: unknown, route?: { pathname: string; search: string }) => {
   useState(() => { state.mounts += 1; return null })
   state.scope = scope
   state.sessionUser = sessionUser
   state.role = role
   state.buildingScope = buildingScope
   state.mapRequest = mapRequest
+  state.storeRoute = route
   return { loading: state.storeLoading, error: state.storeError, calendarScopeReady: state.ready, calendarReadError: false,
     buildingScopeReady: state.buildingReady, buildingReadError: state.buildingError, retryBuildingRead: state.retryBuilding,
     personalMapRead: { ready: state.mapReady, error: state.mapError, retry: state.retryMap },
-    recipientBaseReady: state.recipientBaseReady, refetchSlices: state.refetchSlices, syncCreatedUnits: state.syncCreatedUnits }
+    recipientBaseReady: state.recipientBaseReady, refetchSlices: state.refetchSlices, syncCreatedUnits: state.syncCreatedUnits, deferBusinessRefresh: state.deferBusinessRefresh }
 } }))
 vi.mock('./hooks/useCalendarRealtime', () => ({ useCalendarRealtime: () => {} }))
 vi.mock('./hooks/usePlaceDeletionRealtime', () => ({ usePlaceDeletionRealtime: () => {} }))
@@ -81,6 +83,8 @@ function CalendarConsumer() {
   </>
 }
 beforeEach(() => {
+  vi.stubEnv('VITE_SETTINGS_READ_DEMAND_ENABLED', 'false')
+  state.deferBusinessRefresh.mockReset().mockReturnValue(false)
   vi.stubEnv('VITE_RECIPIENT_SETTINGS_READY_ENABLED', 'false')
   state.storeError = null
   vi.stubEnv('VITE_RECIPIENT_NAVIGATION_READY_ENABLED', 'false')
@@ -582,4 +586,32 @@ test('leaders and administrators never take the volunteer early screen', async (
     expect(await screen.findByText('app loading')).toBeInTheDocument()
     view.unmount()
   }
+})
+
+test.each(['user', 'leader', 'admin', 'developer'])('settings demand passes the route and removes unrelated gates for %s', async role => {
+  vi.stubEnv('VITE_SETTINGS_READ_DEMAND_ENABLED', 'true')
+  state.auth.user = { id: 3, name: 'Test', role }
+  state.storeLoading = true; state.buildingReady = false; state.ready = false
+  render(<MemoryRouter initialEntries={['/settings']}><App /></MemoryRouter>)
+  await screen.findByRole('button', { name: 'navigation' })
+  expect(screen.queryByText('app loading')).not.toBeInTheDocument()
+  expect(state.storeRoute).toMatchObject({ pathname: '/settings', search: '' })
+})
+
+test('settings demand never bypasses authentication', async () => {
+  vi.stubEnv('VITE_SETTINGS_READ_DEMAND_ENABLED', 'true')
+  state.auth.loading = true
+  render(<MemoryRouter initialEntries={['/settings']}><App /></MemoryRouter>)
+  await new Promise(resolve => setTimeout(resolve, 100))
+  expect(screen.getByText('app loading')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'navigation' })).not.toBeInTheDocument()
+})
+
+test('a unit-created signal on settings is deferred before any direct read', async () => {
+  state.deferBusinessRefresh.mockReturnValue(true)
+  render(<MemoryRouter initialEntries={['/settings']}><App /></MemoryRouter>)
+  await screen.findByRole('button', { name: 'navigation' })
+  state.unitCreated?.([42])
+  expect(state.deferBusinessRefresh).toHaveBeenCalled()
+  expect(state.syncCreatedUnits).not.toHaveBeenCalled()
 })

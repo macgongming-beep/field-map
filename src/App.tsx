@@ -5,6 +5,7 @@ import { useSettingsCalendarScope } from './hooks/useSettingsCalendarScope'
 import { CalendarReadContext } from './hooks/CalendarReadContext'
 import { RouteReadContext, TerritoryReadContext, routeSkipsTerritory } from './hooks/RouteReadContext'
 import { routeStartupReadyEnabled } from './lib/routeStartupReadiness'
+import { settingsOnlyRead } from './lib/settingsReadDemand'
 import { recipientNavigationReadyEnabled, recipientSettingsReadyEnabled } from './lib/recipientNavigationReadiness'
 import { isPersonalSettingsRoute } from './utils/personalSettingsRoute'
 import { homeEventDetailId } from './lib/eventDetailNavigation'
@@ -125,6 +126,7 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
   const actualRole: Role = user?.role ?? 'user'
   const recipientPreview = recipientPreviewEnabled(location.pathname, import.meta.env.VITE_DEMO_MODE)
   const storeEnabled = Boolean(user) && !recipientPreview
+  const settingsOnly = settingsOnlyRead(location)
   const [mobileViewMode, setMobileViewMode] = useState<Role>(actualRole)
   const [language, setLanguage] = useState<AppLanguage>(getInitialLanguage)
   const [translatePlaceNames, setTranslatePlaceNames] = useState(false)
@@ -159,7 +161,7 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
 
   const {
     buildingScopeReady, territoryScopeReady, requestTerritory, buildingReadError, retryBuildingRead, buildingDetailReader, fullBuildingReader, serviceLabelSource, recipientBaseReady,
-    calendarScopeReady, calendarReadError, retryCalendarRead, invalidateCalendarCache, refreshCalendarParticipants,
+    calendarScopeReady, calendarReadError, retryCalendarRead, invalidateCalendarCache, refreshCalendarParticipants, deferBusinessRefresh,
     personalMapRead, cards,
     buildings,
     visitHistories,
@@ -278,7 +280,7 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
     approveRestaurantRequest,
     rejectRestaurantRequest,
   } = useStore(storeEnabled, actualRole, recipientUser, calendarScope, user?.name,
-    buildingDemandForRoute(actualRole, location.pathname, location.search, isDesktop, mobileViewMode), personalMap, recipientBuildings)
+    buildingDemandForRoute(actualRole, location.pathname, location.search, isDesktop, mobileViewMode), personalMap, recipientBuildings, location)
 
   // Phase 2: 캘린더/배정 Realtime → calendar slice만 refetch
   // (useUserChats가 이 책임을 갖고 있었으나 전체 fetchAll 호출하던 증폭점 제거)
@@ -289,7 +291,7 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
     })
   }, { enabled: storeEnabled, invalidate: invalidateCalendarCache,
     onParticipants: ids => {
-      void refreshCalendarParticipants(ids).catch(error => {
+      void refreshCalendarParticipants(ids, true).catch(error => {
         if (!(error instanceof SupersededReadError)) Sentry.captureException(error)
         console.warn('[calendar participants realtime] sync failed:', error)
       })
@@ -302,7 +304,10 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
     ['buildings', 'cards', 'visits', 'returnVisits', 'resources'],
     { triggeredBy: 'realtime:place-deletion-recovery' },
   ), [refetchSlices])
-  usePlaceDeletionRealtime(applyPlaceDeletionSignal, {
+  usePlaceDeletionRealtime(signal => {
+    if (deferBusinessRefresh()) return
+    return applyPlaceDeletionSignal(signal)
+  }, {
     enabled: storeEnabled,
     onRecover: () => {
       void recoverDeletedPlaces().catch((error) => {
@@ -323,6 +328,7 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
     }
   }, [refetchSlices])
   useUnitCreationRealtime((unitIds) => {
+    if (deferBusinessRefresh()) return
     void syncCreatedUnits(unitIds).catch((error) => {
       console.warn('[unit creation realtime] sync failed:', error)
       void recoverCreatedUnits()
@@ -411,7 +417,7 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
     && isPersonalSettingsRoute(location.pathname, location.search)
   // Personal settings use authenticated profile/local preferences, not the shared
   // territory snapshot. Other routes must still wait for their own complete data.
-  const independentSettings = recipientSettings && recipientSettingsReadyEnabled()
+  const independentSettings = settingsOnly || (recipientSettings && recipientSettingsReadyEnabled())
   const recipientEarlyRoute = Boolean(recipientUser) && (recipientSettings || (!isDesktop
     && (((location.pathname === '/' || location.pathname === '/territory') && !location.search) || location.pathname === '/calendar')))
   const storeLoading = loading && !independentSettings && !(recipientBaseReady && recipientEarlyRoute)
@@ -469,10 +475,10 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
   const needsBuildings = buildingScopeReady === false
   // The mobile month view renders from events alone. Territory data keeps loading;
   // its detail and assignment editors wait behind TerritoryReadGate instead.
-  const routeNeedsBuildings = needsBuildings && !routeSkipsTerritory(isDesktop, location.pathname) && !recipientEarlyRoute
-  const needsCalendar = !recipientSettings && windowedCalendar && location.pathname !== '/calendar' && !homeCalendarDetail && !calendarScopeReady
+  const routeNeedsBuildings = needsBuildings && !settingsOnly && !routeSkipsTerritory(isDesktop, location.pathname) && !recipientEarlyRoute
+  const needsCalendar = !settingsOnly && !recipientSettings && windowedCalendar && location.pathname !== '/calendar' && !homeCalendarDetail && !calendarScopeReady
   const needsPersonalMap = personalMapRead?.ready === false
-  const startupNeedsBuildings = routeStartupReadyEnabled() ? routeNeedsBuildings : needsBuildings && !recipientEarlyRoute
+  const startupNeedsBuildings = !settingsOnly && (routeStartupReadyEnabled() ? routeNeedsBuildings : needsBuildings && !recipientEarlyRoute)
   if (startup && startupNeedsBuildings) {
     return buildingReadError
       ? <div role="alert"><AppScreenReady onReady={onScreenReady} />{msg('자료를 불러오지 못했습니다.')}<button type="button" onClick={() => { void retryBuildingRead().catch(() => {}) }}>{msg('다시 시도')}</button></div>

@@ -205,6 +205,7 @@ Sentry 오류 대응: [0180 저장 후 읽기 복구와 구역 이동](0180-sent
 집단 담당 구역: [0141 공동 담당 가능한 집단 구역 데모](0141-demo-shared-group-territories.md)
 집단 구역 운영 전환: [0145 공동 담당과 구역 필터 운영 배포](0145-group-territory-production-release.md)
 모바일 지도 헤더: [0146 집단 선택을 통계와 같은 줄로 축소](0146-compact-mobile-group-map-header.md)
+설정 조회 분리: [0194 업무 자료 지연·변경 복구·데모 요청 측정](0194-personal-settings-data-demand.md)
 
 ```markdown
 # 제목
