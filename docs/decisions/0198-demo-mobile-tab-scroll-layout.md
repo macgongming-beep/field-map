@@ -1,7 +1,7 @@
 # Demo mobile tabs: separate page scrolling from navigation
 
 - Date: 2026-11-30
-- Status: demo candidate; physical iPhone confirmation required.
+- Status: demo deployed; physical iPhone confirmation required.
 - Scope: mobile layout only. No database, read/cache, assignment or save changes.
 
 ## Why another change
@@ -67,3 +67,15 @@ the working update UI. No user-data rollback or reinstallation is needed.
 
 Do not promote to production until the user confirms the installed phone's
 Calendar/Zone spacing and scrolling. Browser geometry alone is not that proof.
+
+## Published demo
+
+- Code: `b581ac1`; build stamp `20261130070730`.
+- Deployment: `dpl_DT5We8kQtpbNuufgxxfSkeDVFXRJ`.
+- Artifact: `d2144845b9022251895cb4670b1dc2e0725df8ee666d93bb1426a0d98c95d6e2`.
+- Public HTML, worker, JavaScript and CSS: all 30 files byte-match the tested build.
+- Public read-only WebKit check repeats all 14 role-specific screens and three
+  viewport sizes successfully; manual update check and running build agree. No
+  page errors or failed business requests. One canceled Vercel analytics script
+  request is recorded separately; do not describe the entire network as fault-free.
+- Production remains `dpl_9ZnCWF1csVZzGARTjmAk5fCKXLEo`, unchanged.
