@@ -661,7 +661,8 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
             throw new Error('Visit data load failed', { cause: visitsRes.error })
           }
           // A post-save read failure must preserve the previous snapshot and surface.
-          if ((sharedReadFailureGuard || sessionsOnly || sessionScope) && sessionsRes.error) {
+          if ((sharedReadFailureGuard || sessionsOnly || sessionScope
+            || (recipientReader && personalMapRetentionEnabled())) && sessionsRes.error) {
             throw new Error('Service session data load failed', { cause: sessionsRes.error })
           }
 

@@ -265,6 +265,26 @@ test('cold map uses its complete initial snapshot once, but coming back verifies
   expect(state.reads.filter(table => table === 'calendar_events')).toHaveLength(1)
 })
 
+test.each(['true', 'false'])('cold map rejects failed session details without the other guards (route startup %s)', async startup => {
+  vi.stubEnv('VITE_PERSONAL_MAP_RETENTION_ENABLED', 'true')
+  vi.stubEnv('VITE_ROUTE_STARTUP_READY_ENABLED', startup)
+  vi.stubEnv('VITE_RECENT_SESSIONS_ENABLED', 'false')
+  vi.stubEnv('VITE_SHARED_READ_FAILURE_GUARD_ENABLED', 'false')
+  state.failedTable = 'service_sessions'
+  const { result } = renderHook(() => useStore(true, 'user', 'Volunteer', 'full', 'Volunteer', undefined,
+    { key: 'cold-map', kind: 'card' }))
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(state.reads).toContain('service_sessions')
+  expect(result.current.personalMapRead.ready).toBe(false)
+  expect(result.current.error || result.current.buildingReadError).toBeTruthy()
+  state.failedTable = ''
+  state.sessions = [{ id: 1, user_name: 'Volunteer', status: 'ended', primary_card_id: 1,
+    service_date: '2026-11-30', started_at: '2026-11-30T01:00:00Z', ended_at: '2026-11-30T02:00:00Z' }]
+  await act(async () => { await result.current.refetchAll() })
+  await waitFor(() => expect(result.current.personalMapRead.ready).toBe(true))
+  expect(result.current.serviceSessions[0].status).toBe('ended')
+})
+
 test('calendar scope changes on the same map revalidate instead of leaving its gate waiting forever', async () => {
   vi.stubEnv('VITE_PERSONAL_MAP_RETENTION_ENABLED', 'true')
   vi.stubEnv('VITE_CALENDAR_WINDOW_ENABLED', 'true')

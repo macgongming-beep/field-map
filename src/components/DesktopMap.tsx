@@ -1,6 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- 네이버 지도 SDK(window.naver)는 공식 TS 타입이 없어 any 사용이 불가피함 */
 import { t, type AppLanguage, currentLang } from '../i18n';
 import { useEffect, useRef, useState, useMemo } from 'react'
+import { useLocation } from 'react-router-dom'
+import { personalMapRetentionEnabled, personalMapTarget } from '../lib/personalMapRetention'
+import { recipientStoreEnabled } from '../lib/recipientStore'
 import { useTerritoryRealtime } from '../hooks/useTerritoryRealtime'
 import { MapCanvas } from './MapCanvas'
 import { useGroupMapScope } from '../features/groupTerritory/useGroupMapScope'
@@ -219,8 +222,20 @@ export function DesktopMap({
   specialPeriods?: SpecialPeriod[]
   onSwitchToList?: (groupCode?: string) => void
 }) {
+  const location = useLocation()
   const groupMap = useGroupMapScope({ cards: sourceCards, buildings: sourceBuildings, cardBoundaries: sourceBoundaries }, actualRole, !!assignmentServiceLabel || !!focusedInformalId || focusedCardId != null || !!boundaryEditRequest)
-  const { cards, buildings, cardBoundaries } = groupMap
+  const missingRetainedFocus = personalMapRetentionEnabled()
+    && personalMapTarget(location.pathname, location.search) === 'card'
+    && recipientStoreEnabled(actualRole, location.pathname, location.search,
+      import.meta.env.VITE_DEMO_MODE, import.meta.env.VITE_RECIPIENT_STORE_ENABLED)
+    && focusedCardId != null && !groupMap.cards.some(card => card.id === focusedCardId)
+  // Keep a revoked target empty across pins, aggregates, boundaries and lists,
+  // without deleting the other personal cards from the owning store.
+  const { cards, buildings, cardBoundaries } = useMemo(() => ({
+    cards: missingRetainedFocus ? [] : groupMap.cards,
+    buildings: missingRetainedFocus ? [] : groupMap.buildings,
+    cardBoundaries: missingRetainedFocus ? [] : groupMap.cardBoundaries,
+  }), [missingRetainedFocus, groupMap.cards, groupMap.buildings, groupMap.cardBoundaries])
   // 지역 목록·순서는 DB 에서 온다 (lib/regions). 렌더마다 최신 값을 읽는다
   const regionNames = getRegionNames()
   const [cardFilter, setCardFilter] = useState<number | '전체'>('전체')

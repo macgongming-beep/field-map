@@ -1,7 +1,7 @@
 # 0188: Personal Map Round Trips Retain the Recipient Store
 
 Date: 2026-11-30 (Asia/Seoul)
-Status: demo deployed and verified; independent review and production approval pending.
+Status: demo deployed and verified; review follow-up and production transition in 0189.
 
 ## Why This Boundary
 
@@ -147,3 +147,23 @@ should use their normal update prompt before manual verification.
 - No fresh DB save/cancel was performed by this read-only browser script. Automated
   tests verify assignment changes, another team, ended sessions and stale writes.
 - Independent review and production approval remain separate next steps.
+
+## Independent Review Follow-up
+
+The separate-context review found two P2 issues before production:
+
+1. DesktopMap ignored a missing focused card and showed the remaining personal
+   cards. DesktopApp retaining the ID alone was insufficient. The correction
+   projects an empty desktop map scope for a revoked strict recipient card target,
+   covering pins, aggregates, boundaries, card lists and realtime subscriptions.
+   The owning store still retains the other authorized cards. Other roles and
+   unsupported routes keep their prior behavior.
+2. With recent-session scoping and the general failure guard both off, the initial
+   visits read swallowed a session-detail failure. The new cold-map proof could
+   then count it as complete. Retained recipient mode now requires a successful
+   session read independently of those flags, as it already does for resources.
+   Both failing startup configurations are covered along with successful retry.
+
+Production already has the two protective settings enabled, but the conditional
+bug is corrected rather than relying on that deployment detail. The user approved
+both stages for production after review; final verification is recorded in 0189.
