@@ -4,6 +4,10 @@
 - Scope: demo only; no database changes.
 - Status: demo deployed and browser verified; physical iPhone PWA confirmation pending.
 
+Follow-up: the user reported the gap remains after updating. The position-only
+candidate did not resolve their device. See [0196](0196-entry-read-ownership-and-installed-nav.md)
+for the bounded-inset candidate and remaining physical verification.
+
 ## Reports and evidence
 
 The user supplied iPhone installed-app screenshots: leader Zone has a large gap

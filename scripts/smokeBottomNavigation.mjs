@@ -44,6 +44,38 @@ for (const [name, engine] of [['chromium', chromium], ['webkit', webkit]]) {
       if (width === 390) await page.screenshot({ path: `${output}/${name}-${scale}.png` })
     }
     await context.close()
+    // Desktop engines do not emulate an installed iOS PWA. Apply only its media
+    // rule explicitly, and inject normal/oversized insets to test the CSS bounds.
+    const installed = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true })
+    await installed.route('**/*', route => route.abort())
+    const pwa = await installed.newPage()
+    await pwa.setContent(`<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+      <style>${css.replace('@media (display-mode: standalone)', '@media (min-width: 0px)')}</style>
+      <div id="root"><main class="app-shell"><div style="height:2400px"></div><nav class="bottom-nav">
+      ${['홈', '캘린더', '나의 봉사', '구역', '설정'].map(label => `<button type="button"><svg width="24" height="24"></svg>${label}</button>`).join('')}</nav></main></div>`)
+    for (const width of [359, 390, 430, 760]) for (const scale of ['normal', 'large', 'x-large']) {
+      await pwa.setViewportSize({ width, height: 844 })
+      await pwa.evaluate(scale => { document.documentElement.dataset.fontScale = scale }, scale)
+      const zoom = scale === 'normal' ? 1 : scale === 'large' ? 1.125 : 1.25
+      let normalHeight = 0
+      for (const inset of [0, 21, 34, 100]) {
+        await pwa.evaluate(inset => document.documentElement.style.setProperty('--safe-bottom', `${inset}px`), inset)
+        for (const scroll of [0, 9999]) {
+          await pwa.evaluate(scroll => window.scrollTo(0, scroll), scroll)
+          const row = await pwa.locator('.bottom-nav').evaluate(el => ({
+            bottom: el.getBoundingClientRect().bottom, height: el.getBoundingClientRect().height,
+            padding: parseFloat(getComputedStyle(el).paddingBottom),
+          }))
+          assert.ok(Math.abs(row.bottom - 844) <= 2, JSON.stringify(row))
+          assert.ok(Math.abs(row.padding * zoom - Math.max(6 * zoom, Math.min(inset, 34))) < 1, JSON.stringify({ name, width, scale, inset, row }))
+          if (inset === 34) normalHeight = row.height
+          if (inset === 100) assert.ok(Math.abs(row.height - normalHeight) < 1, 'inflated inset enlarged the menu')
+          results.push({ name, width, scale, inset, scroll, installedRuleSimulation: true, ...row })
+        }
+      }
+      if (width === 390) await pwa.screenshot({ path: `${output}/${name}-installed-${scale}.png` })
+    }
+    await installed.close()
   } finally { await browser.close() }
 }
 writeFileSync(`${output}/results.json`, JSON.stringify(results, null, 2))

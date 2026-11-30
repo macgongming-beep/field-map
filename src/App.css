@@ -6120,6 +6120,7 @@ button:focus-visible {
 }
 
 .bottom-nav {
+  --bottom-nav-inset: var(--safe-bottom, 0px);
   position: fixed;
   /* Avoid iOS standalone's bottom-fixed viewport drift after route/scroll changes. */
   top: calc(100svh / var(--app-zoom, 1));
@@ -6132,9 +6133,16 @@ button:focus-visible {
   z-index: 120;
   overflow-x: hidden;
   gap: 0;
-  padding: 6px 0 max(6px, env(safe-area-inset-bottom));
+  padding: 6px 0 max(6px, calc(var(--bottom-nav-inset) / var(--app-zoom, 1)));
   border-top: 1px solid var(--line);
   background: var(--bg);
+}
+
+@media (display-mode: standalone) {
+  .bottom-nav {
+    /* Bound phantom browser-control insets in iOS PWAs; keep the home-indicator space. */
+    --bottom-nav-inset: min(var(--safe-bottom, 0px), 34px);
+  }
 }
 
 .bottom-nav::-webkit-scrollbar {

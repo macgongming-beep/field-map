@@ -13,7 +13,13 @@ describe('bottom navigation viewport anchor', () => {
   })
 
   test('keeps the safe area and independent tablet centering', () => {
-    expect(nav).toContain('env(safe-area-inset-bottom)')
+    expect(nav).toContain('--bottom-nav-inset: var(--safe-bottom, 0px)')
+    expect(nav).toContain('calc(var(--bottom-nav-inset) / var(--app-zoom, 1))')
     expect(css).toMatch(/\.bottom-nav\s*\{[^}]*width: 460px;[^}]*transform: translateX\(-50%\)/)
+  })
+
+  test('caps only the installed-app inset without removing its gesture space', () => {
+    expect(css).toMatch(/@media \(display-mode: standalone\)\s*\{\s*\.bottom-nav\s*\{[^}]*--bottom-nav-inset: min\(var\(--safe-bottom, 0px\), 34px\)/)
+    expect(nav).not.toContain('34px')
   })
 })

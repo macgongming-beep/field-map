@@ -63,6 +63,74 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.restoreAllMocks() })
 
+test('an abandoned calendar startup cannot retry and supersede the new service read', async () => {
+  vi.stubEnv('VITE_ENTRY_READ_DEMAND_ENABLED', 'true')
+  vi.stubEnv('VITE_CALENDAR_WINDOW_ENABLED', 'true')
+  let releaseCalendar!: () => void
+  state.hold = new Promise(resolve => { releaseCalendar = resolve })
+  const { result, rerender } = renderHook(({ path }) => useRouteStore(path), { initialProps: { path: '/calendar' } })
+  await waitFor(() => expect(state.reads.filter(table => table === 'calendar_events')).toHaveLength(1))
+  let releaseService!: () => void
+  state.hold = new Promise(resolve => { releaseService = resolve })
+  rerender({ path: '/territory' })
+  await waitFor(() => expect(state.reads.filter(table => table === 'calendar_events')).toHaveLength(2))
+  state.hold = new Promise(() => {})
+  await act(async () => releaseCalendar())
+  await act(async () => releaseService())
+  await waitFor(() => expect(result.current.entryRead?.screenReady).toBe(true))
+  expect(state.reads.filter(table => table === 'calendar_events')).toHaveLength(2)
+  expect(result.current.error).toBeNull()
+})
+
+test.each([{ enabled: true, guards: false }, { enabled: false, guards: false }, { enabled: true, guards: true }])('late full calendar cannot resurrect cancellation (%j)', async ({ enabled, guards }) => {
+  vi.stubEnv('VITE_ENTRY_READ_DEMAND_ENABLED', String(enabled))
+  vi.stubEnv('VITE_CALENDAR_WINDOW_ENABLED', String(guards))
+  vi.stubEnv('VITE_CALENDAR_EVENT_REFRESH_ENABLED', 'false')
+  state.assignments = [{ id: 1, event_id: 1, user_name: 'Volunteer', team_key: 'a', assigned_card_id: 10 },
+    { id: 2, event_id: 1, user_name: 'Other team', team_key: 'b', assigned_card_id: 20 }]
+  let release!: () => void
+  state.hold = new Promise(resolve => { release = resolve })
+  const { result } = renderHook(() => useRouteStore('/calendar'))
+  await waitFor(() => expect(state.reads).toContain('calendar_events'))
+  state.hold = null
+  state.events = [event(1, ['Other team'])]
+  state.assignments = state.assignments.slice(1)
+  let refresh!: Promise<void>
+  act(() => { refresh = result.current.refetchSlices(['calendar'], { triggeredBy: 'realtime:calendar' }) })
+  if (enabled) {
+    await act(async () => refresh)
+    expect(result.current.calendarEvents[0].applicants).toEqual(['Other team'])
+    await act(async () => release())
+  } else {
+    await act(async () => { release(); await refresh })
+  }
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(result.current.calendarEvents[0].applicants).toEqual(['Other team'])
+  expect(result.current.calendarEvents[0].cardAssignments.map(row => row.assignedCardIds)).toEqual([[20]])
+})
+
+test('calendar-service-calendar cannot reuse the first entry readiness while the new settings read is pending', async () => {
+  vi.stubEnv('VITE_ENTRY_READ_DEMAND_ENABLED', 'true')
+  let release!: () => void
+  state.holds.special_periods = new Promise(resolve => { release = resolve })
+  const { result, rerender } = renderHook(({ path }) => useRouteStore(path), { initialProps: { path: '/calendar' } })
+  await waitFor(() => expect(state.reads).toContain('special_periods'))
+  rerender({ path: '/territory' })
+  await waitFor(() => expect(result.current.entryRead?.screenReady).toBe(true))
+  delete state.holds.special_periods
+  let releaseSettings!: () => void
+  state.holds.app_settings = new Promise(resolve => { releaseSettings = resolve })
+  const settingsReads = state.reads.filter(table => table === 'app_settings').length
+  rerender({ path: '/calendar' })
+  await waitFor(() => expect(state.reads.filter(table => table === 'app_settings').length).toBeGreaterThan(settingsReads))
+  await act(async () => release())
+  expect(result.current.entryRead?.screenReady).toBe(false)
+  await act(async () => releaseSettings())
+  await waitFor(() => expect(result.current.entryRead?.screenReady).toBe(true))
+  expect(result.current.entryRead?.screenReady).toBe(true)
+  expect(result.current.error).toBeNull()
+})
+
 test.each<Role>(['user', 'leader', 'admin', 'developer'])('%s cold settings and foreground read no business data', async role => {
   const { result } = renderHook(() => useRouteStore('/settings', role))
   await waitFor(() => expect(result.current.loading).toBe(false))

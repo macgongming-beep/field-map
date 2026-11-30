@@ -292,6 +292,10 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
   const entryPlan = !loadedOnceRef.current && !completeEntryRequested ? entryScreen : null
   const entryPlanRef = useRef(entryPlan)
   entryPlanRef.current = entryPlan
+  // A -> B -> A is a new entry, even when the old request has the same plan name.
+  const entryReadOwner = useMemo(() => ({ plan: entryPlan }), [entryPlan])
+  const entryReadOwnerRef = useRef(entryReadOwner)
+  entryReadOwnerRef.current = entryReadOwner
   const requestEntryDetails = useCallback(() => { setCompleteEntryRequested(true) }, [])
   const acquiredBuildingMode = useRef<BuildingDemand>(requestedBuildingDemand === 'landing' ? 'landing' : 'home')
   const buildingSnapshotMode = useRef<BuildingDemand>(requestedBuildingDemand === 'landing' ? 'landing' : 'home')
@@ -824,7 +828,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
         const transformedEvents = (eventsRes.data as unknown as RawCalendarEvent[]).map((event) =>
           toCalendarEvent(event, merged.filter((a) => a.eventId === event.id)),
         )
-        if ((calendarScopeFeature || (import.meta.env.VITE_CALENDAR_EVENT_REFRESH_ENABLED ?? import.meta.env.VITE_DEMO_MODE) === 'true')
+        if ((entryDemand || calendarScopeFeature || (import.meta.env.VITE_CALENDAR_EVENT_REFRESH_ENABLED ?? import.meta.env.VITE_DEMO_MODE) === 'true')
           && (version !== calendarReadVersion.current || scope !== calendarScopeRef.current)) {
           throw new SupersededReadError('Calendar read superseded')
         }
@@ -1382,10 +1386,12 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
   const fetchAll = useCallback(async (recovery = false) => {
     const settingsRead = settingsOnlyRef.current
     const entryRead = settingsRead ? null : entryPlanRef.current
+    const entryOwner = entryReadOwnerRef.current
     if (settingsRead && (recovery || loadedOnceRef.current)) deferBusinessRefresh()
     const initialMap = loadedOnceRef.current ? undefined : personalMapEntryRef.current
     const generation = sharedReadOwner.generation
-    const isCurrent = () => (!sharedReadFreshness && !entryDemand) || (sharedReadOwner.active && generation === sharedReadOwner.generation)
+    const isCurrent = () => ((!sharedReadFreshness && !entryDemand) || (sharedReadOwner.active && generation === sharedReadOwner.generation))
+      && (!entryRead || entryOwner === entryReadOwnerRef.current)
     if (!isCurrent()) throw new SupersededReadError('Initial read disposed')
     const fetchSession = recipientSnapshotSession.current
     // 자동 종료 함수 호출 (5분 디바운스, 백그라운드 fire-and-forget)
