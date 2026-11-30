@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { routeStartupReadyEnabled } from '../lib/routeStartupReadiness'
+import { personalMapRetentionEnabled } from '../lib/personalMapRetention'
+import { usePersonalMapRead } from './usePersonalMapRead'
 import { teamInformalAssignments } from '../utils/teamInformalAssignments'
 import { fetchBuildingSignalProof, fetchChangedBuildings, fetchTerritoryClock, type TerritorySignal } from './territorySync'
 import { CALENDAR_EVENT_COLUMNS, fetchUpdatedCalendarEvent } from './calendarEventRefresh'
@@ -196,7 +198,8 @@ async function fetchAllPages<T>(
  * 예전에는 로그인 화면에서도 전부 받았다 (App.tsx 는 인증 판단보다 먼저
  * useStore() 를 호출한다). 실측으로 API 만 약 2.2MB · 47개 요청이었다.
  */
-export function useStore(enabled: boolean = true, role: Role = 'user', recipientUser?: string, requestedCalendarScope?: string, sessionUserName?: string, requestedBuildingDemand?: BuildingDemand) {
+export function useStore(enabled: boolean = true, role: Role = 'user', recipientUser?: string, requestedCalendarScope?: string, sessionUserName?: string, requestedBuildingDemand?: BuildingDemand, requestedPersonalMap?: { key: string; kind: 'card' | 'informal' }) {
+  const personalMap = role === 'user' && recipientUser && personalMapRetentionEnabled() ? requestedPersonalMap : undefined
   const routeStartupReady = routeStartupReadyEnabled()
   const sharedReadFreshness = sharedReadFreshnessEnabled()
   const sharedReadFailureGuard = sharedReadFailureGuardEnabled()
@@ -219,6 +222,12 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
   }, [sharedReadFreshness, sharedReadVersions, sharedReadOwner])
   const calendarScopeFeature = calendarWindowEnabled() && requestedCalendarScope !== undefined
   const calendarScope = calendarScopeFeature ? requestedCalendarScope : 'full'
+  // A new date/calendar scope also needs verification, even at the same URL.
+  const personalMapKey = personalMap ? JSON.stringify([personalMap.key, calendarScope]) : undefined
+  const personalMapEntry = useMemo(() => personalMapKey ? { key: personalMapKey } : undefined, [personalMapKey])
+  const personalMapEntryRef = useRef(personalMapEntry)
+  personalMapEntryRef.current = personalMapEntry
+  const [initialPersonalMapEntry, setInitialPersonalMapEntry] = useState<typeof personalMapEntry>()
   const calendarScopeRef = useRef(calendarScope)
   calendarScopeRef.current = calendarScope
   const [loadedCalendarScope, setLoadedCalendarScope] = useState<string | null>(null)
@@ -801,7 +810,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
         if (version !== null && version !== sharedReadVersions.resources) throw new SupersededReadError('Resource read superseded')
         // Publish this related snapshot only after every required read succeeds.
         const resourceError = informalAssetsRes.error || eventInformalRes.error || eventRestaurantRes.error || informalGroupsRes.error
-        if (sharedReadFailureGuard && resourceError) throw new Error('Resource data load failed', { cause: resourceError })
+        if ((sharedReadFailureGuard || (recipientReader && personalMapRetentionEnabled())) && resourceError) throw new Error('Resource data load failed', { cause: resourceError })
         measure(informalAssetsRes.data)
         measure(eventInformalRes.data)
         measure(eventRestaurantRes.data)
@@ -965,6 +974,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
     }
     if (recipientReader) {
       const work = async () => {
+        if (options?.triggeredBy === 'navigation:personal-map' && !sharedReadOwner.active) return
         // 0173: the session this snapshot belongs to, taken before the first await.
         const session = recipientSnapshotSession.current
         const refreshTerritory = slices.some((slice) => ['calendar', 'resources', 'returnVisits', 'buildings', 'cards', 'cardBoundaries'].includes(slice))
@@ -1033,6 +1043,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
         if (scopedHistories && refreshTerritory && !requested.has('visits')) requested.add('visitHistories')
         if (refreshTerritory) for (const slice of ['buildings', 'cards', 'cardBoundaries'] as const) requested.add(slice)
         const recovery = options?.triggeredBy === 'foreground' || options?.triggeredBy?.startsWith('realtime:')
+          || (personalMapRetentionEnabled() && options?.triggeredBy === 'navigation:personal-map')
         const navigationRecovery = (import.meta.env.VITE_CALENDAR_NAVIGATION_RECOVERY_ENABLED ?? import.meta.env.VITE_DEMO_MODE) === 'true' && historyRecovery
           && options?.triggeredBy === 'navigation:calendar'
         if (refreshTerritory && (recovery || navigationRecovery) && import.meta.env.VITE_TERRITORY_REALTIME_ENABLED === 'true'
@@ -1222,6 +1233,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
 
   // 기존 fetchAll: 모든 slice + auto_close 부수효과 유지 (100% 후방호환)
   const fetchAll = useCallback(async (recovery = false) => {
+    const initialMap = loadedOnceRef.current ? undefined : personalMapEntryRef.current
     const generation = sharedReadOwner.generation
     const isCurrent = () => !sharedReadFreshness || (sharedReadOwner.active && generation === sharedReadOwner.generation)
     if (!isCurrent()) throw new SupersededReadError('Initial read disposed')
@@ -1257,6 +1269,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
       }
       loadedOnceRef.current = true
       if (recipientReader && fetchSession === recipientSnapshotSession.current) {
+        if (initialMap) setInitialPersonalMapEntry(initialMap)
         setRecipientTerritoryLoaded(true)
         if (routeStartupReady) setBuildingReadError(false)
       }
@@ -1704,6 +1717,14 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
     void retryBuildingRead().catch(() => { /* demand gate owns retry */ })
   }, [enabled, demandBuildings, loading, loadedBuildingMode, buildingMode, buildingReadError, retryBuildingRead])
   const previousCalendarScope = useRef(calendarScope)
+  const readPersonalMap = useCallback(() => withLoadDeadline(fetchSlices(
+    // Even card maps consume restaurant assignments and informal search results.
+    ['calendar', 'serviceSessions', 'resources'],
+    { triggeredBy: 'navigation:personal-map' },
+  )), [fetchSlices])
+  const personalMapRead = usePersonalMapRead(personalMapKey, enabled,
+    !loading && loadedOnceRef.current, readPersonalMap,
+    personalMapEntry !== undefined && personalMapEntry === initialPersonalMapEntry)
   const calendarCacheIdentity = useRef({ role, recipientUser })
   // Read-only display selection: avoid unmounting the entire app for one render
   // before the navigation effect publishes an already-complete cached snapshot.
@@ -1720,6 +1741,8 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
     const changed = previousCalendarScope.current !== calendarScope
     previousCalendarScope.current = calendarScope
     if (!enabled) { clearCalendarWindows(); return }
+    // The map entry owns a fresh calendar + scope check, even on a cache hit.
+    if (personalMap) return
     if (!changed) return
     const cached = calendarNavigationReuseEnabled() && calendarRefreshesPending.current > 0
       ? undefined : readCalendarNavigationCache(calendarWindows.current, calendarScope)
@@ -1733,7 +1756,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
       return
     }
     void fetchSlices(['calendar'], { triggeredBy: 'navigation:calendar' }).catch(() => { /* calendar gate exposes retry */ })
-  }, [calendarScope, enabled, fetchSlices, clearCalendarWindows, publishCalendarEvents])
+  }, [calendarScope, enabled, fetchSlices, clearCalendarWindows, publishCalendarEvents, personalMap])
   const refreshCalendarParticipants = useCallback((eventIds: number[] | null): Promise<void> => {
     clearCalendarWindows()
     if (eventIds === null) dirtyParticipantIds.current = null
@@ -2075,6 +2098,7 @@ export function useStore(enabled: boolean = true, role: Role = 'user', recipient
     territoryRealtime,
     refetchAll: fetchAll,
     refetchSlices: fetchSlices,
+    personalMapRead,
     invalidateCalendarCache: clearCalendarWindows,
     refreshCalendarParticipants,
     applyPlaceDeletionSignal,

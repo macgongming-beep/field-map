@@ -13,6 +13,8 @@
 
 ## 목록
 
+Personal map session retention: [0188 demo verification](0188-demo-personal-map-store-retention.md) (production unchanged; review pending).
+
 공통 조회 안전성: [0181 오래된 카드·세션·배정 응답 차단](0181-demo-shared-read-freshness.md) (리뷰 3건 및 완료 경계 보완, 데모 재검증·독립 재검토 완료).
 공통 조회 운영 전환: [0182 기존 운영 기능 보존·스위치·배포 검증](0182-production-shared-read-freshness.md) (운영 적용 완료).
 조회 실패 보존: [0183 실패와 정상 빈 응답 구분](0183-demo-shared-read-failure-guard.md) (독립 리뷰 P2 세 건은 0184에서 보완, 0185 운영 적용).

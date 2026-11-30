@@ -8,6 +8,7 @@ import { recipientStoreEnabled } from '../lib/recipientStore'
 import { calendarReadScope, calendarWindowEnabled } from './calendarReadScope'
 import { makeServiceSessionMutations } from './storeMutations/serviceSessions'
 import { useSettingsCalendarScope } from './useSettingsCalendarScope'
+import { personalMapTarget } from '../lib/personalMapRetention'
 
 const state = vi.hoisted(() => ({
   recipientDetails: null as Promise<void> | null,
@@ -26,6 +27,7 @@ const state = vi.hoisted(() => ({
   missingLeaderTable: false,
   calendarFilters: [] as [string, unknown][][],
   calendarResponses: [] as Promise<{ data: Record<string, unknown>[]; error: null }>[],
+  assignmentRows: [] as Record<string, unknown>[],
   sessions: [] as Record<string, unknown>[], sessionFilters: [] as unknown[][],
   sessionCutoffs: [] as (string | undefined)[],
   failedSessionPage: -1,
@@ -102,6 +104,7 @@ vi.mock('../lib/supabase', () => ({ supabase: {
         if (state.historyResponse) { const pending = state.historyResponse; state.historyResponse = null; return resolve(await pending) }
       }
       const data = table === 'cards' ? lookup ? [{ id: 1 }] : [1, 2].filter(id => state.ignoreCardFilter || filters.every(([key, value]) => key !== 'id' || !Array.isArray(value) || value.includes(id))).map((id) => ({ id, name: `card${id}`, card_assignments: [], type: '전체', area: '', region: '', status: '미배정' }))
+        : table === 'event_card_assignments' ? state.assignmentRows
         : table === 'visit_histories' ? state.historyRows.filter(row => filters.every(([key, value]) => !Array.isArray(value) || value.includes(row[key]))).slice(range[0], range[1] + 1)
         : table === 'return_visits' ? writing ? [{ id: 7 }] : state.returnRows
         : table === 'return_visit_logs' ? state.returnLogs
@@ -146,6 +149,7 @@ beforeEach(() => {
   state.failedSessionPage = -1
   state.calendarFilters = []
   state.calendarResponses = []
+  state.assignmentRows = []
   state.changed.mockReset()
   state.unchanged.mockResolvedValue(null); state.recover.mockReset(); state.boundaries.mockResolvedValue([])
   state.buildings = [building]; state.allowed = [1]; state.reads = []
@@ -156,6 +160,164 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks(); vi.restoreA
 const metadataEvent = { id: 7, event_date: '2026-11-18', time: '14:30', title: 'Before',
   assignment_revision: 1, event_participants: [{ user_name: 'Volunteer', role: '신청' }] }
 const calendarResponse = (rows: Record<string, unknown>[]) => Promise.resolve({ data: rows, error: null })
+
+test.each(['cardId=1', 'informalId=12'])('personal %s map checks scope, keeps store, and does not reload on return', async search => {
+  enableScopedHistories()
+  vi.stubEnv('VITE_PERSONAL_MAP_RETENTION_ENABLED', 'true')
+  vi.stubEnv('VITE_CALENDAR_WINDOW_ENABLED', 'false')
+  vi.stubEnv('VITE_SCOPED_HISTORY_RECOVERY_ENABLED', 'true')
+  vi.stubEnv('VITE_TERRITORY_REALTIME_ENABLED', 'true')
+  vi.stubEnv('VITE_RECIPIENT_CARD_SCOPE_ENABLED', 'true')
+  state.unchanged.mockResolvedValue([1])
+  state.summaries.mockImplementation(async (ids: number[]) => ids.map(id => ({ id, units: 1, completed: 0, progress: 0 })))
+  const mounted = vi.fn()
+  function Session({ path, recipient }: { path: string; recipient: boolean }) {
+    const url = new URL(path, 'https://demo.example')
+    const kind = personalMapTarget(url.pathname, url.search)
+    const store = useStore(true, 'user', recipient ? 'Volunteer' : undefined, 'full', 'Volunteer', undefined,
+      kind ? { key: path, kind } : undefined)
+    useEffect(() => { mounted() }, [])
+    return <output data-testid="personal-map">{store.loading || !store.personalMapRead.ready ? 'waiting'
+      : `${store.cards.map(card => card.id)}:${store.buildings.map(building => building.id)}`}</output>
+  }
+  function Route({ path }: { path: string }) {
+    const url = new URL(path, 'https://demo.example')
+    const recipient = recipientStoreEnabled('user', url.pathname, url.search, 'true', 'true')
+    return <Session key={recipient ? 'recipient' : 'full'} path={path} recipient={recipient} />
+  }
+  const { rerender } = render(<Route path="/territory" />)
+  await waitFor(() => expect(screen.getByTestId('personal-map').textContent).toBe('1:10'))
+  state.reads = []; state.refresh.mockClear()
+  rerender(<Route path={`/map?${search}`} />)
+  expect(screen.getByTestId('personal-map').textContent).toBe('waiting')
+  await waitFor(() => expect(screen.getByTestId('personal-map').textContent).toBe('1:10'))
+  expect(state.unchanged).toHaveBeenCalledOnce()
+  expect(state.recover).toHaveBeenCalledOnce()
+  expect(state.refresh).not.toHaveBeenCalled()
+  expect(state.reads).toContain('service_sessions')
+  expect(state.reads).not.toContain('visit_histories')
+  expect(state.reads).not.toContain('return_visits')
+  expect(state.reads).toContain('informal_assets')
+  const mapReads = [...state.reads]
+  rerender(<Route path="/territory" />)
+  await act(async () => {})
+  expect(state.reads).toEqual(mapReads)
+  expect(mounted).toHaveBeenCalledOnce()
+})
+
+test('map entry waits for changed scope and sessions; revoked card and ended session cannot survive', async () => {
+  enableScopedHistories()
+  vi.stubEnv('VITE_PERSONAL_MAP_RETENTION_ENABLED', 'true')
+  vi.stubEnv('VITE_RECIPIENT_CARD_SCOPE_ENABLED', 'true')
+  state.summaries.mockImplementation(async (ids: number[]) => ids.map(id => ({ id, units: 1, completed: 0, progress: 0 })))
+  state.allowed = [1, 2]
+  state.buildings = [building, { ...building, id: 20, card_id: 2 }]
+  // Card 2 retains its recent-session grant after ending. Revoked card 1 has no
+  // independent history grant; do not confuse ending a session with revocation.
+  state.sessions = [{ id: 1, user_name: 'Volunteer', status: 'active', service_date: '2099-01-01', primary_card_id: 2 }]
+  const { result, rerender } = renderHook(({ key }) => useStore(true, 'user', 'Volunteer', 'full', 'Volunteer', undefined,
+    key ? { key, kind: 'card' } : undefined), { initialProps: { key: '' } })
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(result.current.serviceSessions[0].status).toBe('active')
+  let release!: () => void
+  state.recipientDetails = new Promise(resolve => { release = resolve })
+  state.allowed = [2]
+  state.buildings = [{ ...building, id: 20, card_id: 2 }]
+  state.sessions = [{ ...state.sessions[0], status: 'ended', ended_at: '2099-01-01T01:00:00Z' }]
+  rerender({ key: 'map' })
+  await waitFor(() => expect(state.refresh).toHaveBeenCalled())
+  expect(result.current.personalMapRead.ready).toBe(false)
+  await act(async () => release())
+  await waitFor(() => expect(result.current.personalMapRead.ready).toBe(true))
+  expect(result.current.cards.map(card => card.id)).toEqual([2])
+  expect(result.current.buildings.map(building => building.id)).toEqual([20])
+  expect(result.current.serviceSessions[0].status).toBe('ended')
+})
+
+test.each(['calendar_events', 'informal_assets', 'event_restaurant_assignments', 'service_sessions'])('failed map verification (%s) preserves data behind a closed gate and can retry', async table => {
+  vi.stubEnv('VITE_PERSONAL_MAP_RETENTION_ENABLED', 'true')
+  vi.stubEnv('VITE_SHARED_READ_FAILURE_GUARD_ENABLED', 'false')
+  const { result, rerender } = renderHook(({ key }) => useStore(true, 'user', 'Volunteer', 'full', 'Volunteer', undefined,
+    key ? { key, kind: 'card' } : undefined), { initialProps: { key: '' } })
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  const before = result.current.buildings
+  state.failedTable = table
+  rerender({ key: 'map' })
+  await waitFor(() => expect(result.current.personalMapRead.error).toBe(true))
+  expect(result.current.personalMapRead.ready).toBe(false)
+  expect(result.current.buildings).toEqual(before)
+  state.failedTable = ''
+  act(() => result.current.personalMapRead.retry())
+  await waitFor(() => expect(result.current.personalMapRead.ready).toBe(true))
+})
+
+test('cold map uses its complete initial snapshot once, but coming back verifies again', async () => {
+  vi.stubEnv('VITE_PERSONAL_MAP_RETENTION_ENABLED', 'true')
+  const { result, rerender } = renderHook(({ key }) => useStore(true, 'user', 'Volunteer', 'full', 'Volunteer', undefined,
+    key ? { key, kind: 'card' } : undefined), { initialProps: { key: 'map' } })
+  await waitFor(() => expect(result.current.personalMapRead.ready).toBe(true))
+  expect(state.reads.filter(table => table === 'calendar_events')).toHaveLength(1)
+  rerender({ key: '' })
+  state.reads = []
+  rerender({ key: 'map' })
+  expect(result.current.personalMapRead.ready).toBe(false)
+  await waitFor(() => expect(result.current.personalMapRead.ready).toBe(true))
+  expect(state.reads.filter(table => table === 'calendar_events')).toHaveLength(1)
+})
+
+test('calendar scope changes on the same map revalidate instead of leaving its gate waiting forever', async () => {
+  vi.stubEnv('VITE_PERSONAL_MAP_RETENTION_ENABLED', 'true')
+  vi.stubEnv('VITE_CALENDAR_WINDOW_ENABLED', 'true')
+  const { result, rerender } = renderHook(({ scope }) => useStore(true, 'user', 'Volunteer', scope, 'Volunteer', undefined,
+    { key: 'same-map', kind: 'card' }), { initialProps: { scope: 'full' } })
+  await waitFor(() => expect(result.current.personalMapRead.ready).toBe(true))
+  state.reads = []
+  rerender({ scope: 'window:2026-10-01:2026-10-31' })
+  expect(result.current.personalMapRead.ready).toBe(false)
+  await waitFor(() => expect(result.current.personalMapRead.ready).toBe(true))
+  expect(result.current.calendarScopeReady).toBe(true)
+  expect(state.reads).toContain('calendar_events')
+})
+
+test('map revalidation keeps another team while replacing or cancelling the current team', async () => {
+  vi.stubEnv('VITE_PERSONAL_MAP_RETENTION_ENABLED', 'true')
+  const own = { id: 1, event_id: 7, user_name: 'Volunteer', assigned_card_id: 1, team_key: 'A' }
+  const other = { id: 2, event_id: 7, user_name: 'Other', assigned_card_id: 2, team_key: 'B' }
+  state.assignmentRows = [own, other]
+  state.calendarResponses.push(calendarResponse([metadataEvent]))
+  const { result, rerender } = renderHook(({ key }) => useStore(true, 'user', 'Volunteer', 'full', 'Volunteer', undefined,
+    key ? { key, kind: 'card' } : undefined), { initialProps: { key: '' } })
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  const teamB = result.current.calendarEvents[0].cardAssignments.find(row => row.userName === 'Other')
+  for (const [key, rows] of [['changed', [{ ...own, assigned_card_id: 2 }, other]], ['cancelled', [other]]] as const) {
+    state.assignmentRows = [...rows]
+    state.calendarResponses.push(calendarResponse([metadataEvent]))
+    rerender({ key })
+    await waitFor(() => expect(result.current.personalMapRead.ready).toBe(true))
+    const assignments = result.current.calendarEvents[0].cardAssignments
+    expect(assignments.find(row => row.userName === 'Other')).toEqual(teamB)
+    expect(assignments.find(row => row.userName === 'Volunteer')?.assignedCardId).toBe(key === 'changed' ? 2 : undefined)
+  }
+})
+
+test('map read queued behind another snapshot does not start after logout', async () => {
+  vi.stubEnv('VITE_PERSONAL_MAP_RETENTION_ENABLED', 'true')
+  vi.stubEnv('VITE_SHARED_READ_FRESHNESS_ENABLED', 'true')
+  const { result, rerender } = renderHook(({ key, enabled }) => useStore(enabled, 'user', 'Volunteer', 'full', 'Volunteer', undefined,
+    key ? { key, kind: 'card' } : undefined), { initialProps: { key: '', enabled: true } })
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  let release!: () => void
+  state.cardHold = new Promise(resolve => { release = resolve })
+  let pending!: Promise<unknown>
+  act(() => { pending = result.current.refetchSlices(['cards']).catch(() => {}) })
+  await waitFor(() => expect(state.cardHold).not.toBeNull())
+  rerender({ key: 'map', enabled: true })
+  rerender({ key: 'map', enabled: false })
+  state.reads = []
+  await act(async () => { release(); await pending })
+  expect(state.reads).not.toContain('calendar_events')
+  expect(result.current.personalMapRead.ready).toBe(false)
+})
 
 test.each(['true', 'false', undefined])('metadata-only update refreshes calendar and retains territory only with opt-in %s', async flag => {
   enableScopedHistories()

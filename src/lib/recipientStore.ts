@@ -6,11 +6,14 @@ import { assignedServiceScope } from '../utils/cardServiceScope'
 import { isReturnVisitDetailPath } from '../utils/returnVisitDetailPath'
 import { returnDetailRetentionEnabled } from './returnDetailRetention'
 import { isFocusedReturnVisitMap, returnMapRetentionEnabled } from './returnMapRetention'
+import { personalMapRetentionEnabled, personalMapTarget } from './personalMapRetention'
+import { recentSessionScope } from '../hooks/serviceSessionReadScope'
 import type { CalendarEvent } from '../types'
 
 /** Only the real recipient workflow opts in; unsupported views retain the full store. */
 export function recipientStoreEnabled(role: string, pathname: string, search: string, demo: string | undefined, enabled?: string) {
   if ((enabled ?? demo) !== 'true' || role !== 'user') return false
+  if (personalMapRetentionEnabled(undefined, demo) && personalMapTarget(pathname, search)) return true
   if (returnMapRetentionEnabled(undefined, demo) && isFocusedReturnVisitMap(pathname, search)) return true
   if (returnDetailRetentionEnabled(undefined, demo) && isReturnVisitDetailPath(pathname)) return true
   // Personal settings need no full territory snapshot. Switching modes here
@@ -48,12 +51,20 @@ export function createRecipientStoreReader(userName: string) {
   }
   async function scopeIds(calendar?: CalendarEvent[], knownEventIds?: readonly number[]) {
     check()
+    const mapRetention = personalMapRetentionEnabled()
+    const since = recentSessionScope('user', userName, 'true')!.since
     const [eventCardIds, assigned, sessions, returnVisitScope, restaurantBuildings, restaurantUnits, restaurantAssignments] = await Promise.all([
       calendar ? calendar.flatMap(event => assignedServiceScope(event, userName).ids)
         : import.meta.env.VITE_RECIPIENT_DISCOVERY_REUSE_ENABLED === 'true' ? api.assignmentCardIds(knownEventIds)
           : api.assignments().then(events => events.flatMap(event => assignedServiceScope(event, userName).ids)),
       pages<{ card_id: number }>((from, to) => supabase.from('card_assignments').select('card_id').eq('user_name', userName).order('card_id').range(from, to)),
-      pages<{ primary_card_id: number | null }>((from, to) => supabase.from('service_sessions').select('primary_card_id').eq('user_name', userName).eq('status', 'active').is('ended_at', null).order('id').range(from, to)),
+      pages<{ primary_card_id: number | null; assigned_card_id?: number | null }>((from, to) => {
+        const query = supabase.from('service_sessions').select(mapRetention ? 'primary_card_id,assigned_card_id' : 'primary_card_id').eq('user_name', userName)
+        // Match maps' recent-session cards as well as the existing active-session scope.
+        // An extra day covers local/UTC dates; missing service dates use started_at.
+        return (mapRetention ? query.or(`and(status.eq.active,ended_at.is.null),service_date.gte.${since},and(service_date.is.null,started_at.gte.${since})`)
+          : query.eq('status', 'active').is('ended_at', null)).order('id').range(from, to)
+      }),
       supabase.rpc('get_recipient_return_visit_card_ids', { p_token: token }),
       restaurantBrowseEnabled() ? [] : pages<{ card_id: number }>((from, to) => supabase.from('buildings').select('id,card_id').eq('is_restaurant', true).order('id').range(from, to)),
       restaurantBrowseEnabled() ? [] : pages<{ building_id: number }>((from, to) => supabase.from('units').select('id,building_id').eq('is_restaurant', true).order('id').range(from, to)),
@@ -73,7 +84,7 @@ export function createRecipientStoreReader(userName: string) {
     }
     const ids = [...new Set([
       ...eventCardIds,
-      ...assigned.map((row) => row.card_id), ...sessions.flatMap((row) => row.primary_card_id == null ? [] : [row.primary_card_id]),
+      ...assigned.map((row) => row.card_id), ...sessions.flatMap((row) => [row.primary_card_id, ...(mapRetention ? [row.assigned_card_id] : [])].filter((id): id is number => id != null)),
       ...restaurantCardIds,
       ...returnVisitScope.data as number[],
     ])].sort((a, b) => a - b)

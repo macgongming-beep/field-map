@@ -15,6 +15,14 @@ vi.mock('./supabase', () => ({ supabase: { rpc: state.rpc, from: (table: string)
     select: () => q, order: () => q,
     eq: (key: string, value: unknown) => { rows = rows.filter((row) => row[key] === value); return q },
     is: (key: string, value: unknown) => { rows = rows.filter((row) => (row[key] ?? null) === value); return q },
+    or: (filter: string) => {
+      const since = /service_date\.gte\.([^,]+)/.exec(filter)?.[1]
+      expect(filter).toBe(`and(status.eq.active,ended_at.is.null),service_date.gte.${since},and(service_date.is.null,started_at.gte.${since})`)
+      rows = rows.filter(row => (row.status === 'active' && row.ended_at == null)
+        || (typeof row.service_date === 'string' && row.service_date >= since!)
+        || (row.service_date == null && typeof row.started_at === 'string' && row.started_at >= since!))
+      return q
+    },
     in: (key: string, values: unknown[]) => { rows = rows.filter((row) => values.includes(row[key])); return q },
     range: async (from: number, to: number) => ({ data: rows.slice(from, to + 1), error: null }),
   }
@@ -25,6 +33,35 @@ import type { CalendarEvent } from '../types'
 import { returnDetailRetentionEnabled } from './returnDetailRetention'
 
 afterEach(() => vi.unstubAllEnvs())
+
+test('retained maps include recent ended and assigned session cards but not other users or old ended sessions', async () => {
+  vi.stubEnv('VITE_PERSONAL_MAP_RETENTION_ENABLED', 'true')
+  state.rows.service_sessions = [
+    { user_name: 'me', primary_card_id: 1, assigned_card_id: 2, status: 'ended', service_date: '2099-01-01' },
+    { user_name: 'me', primary_card_id: 3, status: 'ended', service_date: null, started_at: '2099-01-01' },
+    { user_name: 'me', primary_card_id: 4, assigned_card_id: 5, status: 'active', ended_at: null, service_date: '2000-01-01' },
+    { user_name: 'other', primary_card_id: 6, status: 'active', ended_at: null },
+    { user_name: 'me', primary_card_id: 7, status: 'ended', service_date: '2000-01-01' },
+  ]
+  const reader = createRecipientStoreReader('me')
+  await reader.read()
+  expect(reader.cardIds()).toEqual([1, 2, 3, 4, 5])
+  state.rows.service_sessions = []
+  expect(await reader.unchangedScope()).toBeNull()
+  reader.refresh()
+  await reader.read()
+  expect(reader.cardIds()).toEqual([])
+})
+
+test('retention off preserves active primary-card discovery only', async () => {
+  vi.stubEnv('VITE_PERSONAL_MAP_RETENTION_ENABLED', 'false')
+  state.rows.service_sessions = [
+    { user_name: 'me', primary_card_id: 1, assigned_card_id: 2, status: 'active', ended_at: null },
+    { user_name: 'me', primary_card_id: 3, status: 'ended', service_date: '2099-01-01' },
+  ]
+  await createRecipientStoreReader('me').read()
+  expect(state.prefetch).toHaveBeenCalledExactlyOnceWith([1])
+})
 
 beforeEach(() => {
   vi.stubEnv('VITE_DEMO_MODE', 'false')

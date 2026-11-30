@@ -2,6 +2,7 @@ import { teamServiceEnabled } from '../config/teamService'
 import { useContext, useMemo, useState } from 'react'
 import { CalendarReadContext } from '../hooks/CalendarReadContext'
 import { RouteReadGate } from '../hooks/RouteReadGate'
+import { personalMapRetentionEnabled, personalMapTarget } from '../lib/personalMapRetention'
 import { assignedServiceScope, cardServiceLabel, scopeServiceBuildings } from '../utils/cardServiceScope'
 import { FontScalePicker } from './FontScalePicker'
 import { Routes, Route, Navigate, useNavigate, useLocation, useSearchParams } from 'react-router-dom'
@@ -746,6 +747,7 @@ export function MobileHome({
     isRegularVisitMapScope
       ? null
       : isUserMapScope && focusedMapCardId && !userVisibleMapCardIds.has(focusedMapCardId)
+        && !(personalMapRetentionEnabled() && personalMapTarget(location.pathname, location.search) === 'card')
       ? null
       : focusedMapCardId
   const safeFocusedMapCardIds = isUserMapScope

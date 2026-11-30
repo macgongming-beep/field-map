@@ -11,6 +11,7 @@ import { SupersededReadError } from './hooks/supersededRead'
 
 const state = vi.hoisted(() => ({
   ready: true, scope: '', sessionUser: undefined as string | undefined, role: '', mounts: 0, shellMounts: 0, noticeMounts: 0,
+  mapRequest: undefined as { key: string; kind: string } | undefined, mapReady: true, mapError: false, retryMap: vi.fn(),
   moduleRequests: 0, moduleReady: 0, moduleReject: false, storeLoading: false, recipientBaseReady: false,
   buildingReady: true, buildingError: false, buildingScope: undefined as string | undefined, retryBuilding: vi.fn(async () => {}),
   auth: { user: { id: 1, name: 'Admin', role: 'admin' } as { id: number; name: string; role: string } | null, allUsers: [], loading: false },
@@ -29,14 +30,16 @@ vi.mock('./lib/sharedModuleLoader', async importOriginal => {
   } }
 })
 vi.mock('./hooks/useAuth', () => ({ useAuth: () => state.auth }))
-vi.mock('./hooks/useStore', () => ({ useStore: (_enabled: boolean, role: string, _user: string, scope: string, sessionUser?: string, buildingScope?: string) => {
+vi.mock('./hooks/useStore', () => ({ useStore: (_enabled: boolean, role: string, _user: string, scope: string, sessionUser?: string, buildingScope?: string, mapRequest?: { key: string; kind: string }) => {
   useState(() => { state.mounts += 1; return null })
   state.scope = scope
   state.sessionUser = sessionUser
   state.role = role
   state.buildingScope = buildingScope
+  state.mapRequest = mapRequest
   return { loading: state.storeLoading, error: null, calendarScopeReady: state.ready, calendarReadError: false,
     buildingScopeReady: state.buildingReady, buildingReadError: state.buildingError, retryBuildingRead: state.retryBuilding,
+    personalMapRead: { ready: state.mapReady, error: state.mapError, retry: state.retryMap },
     recipientBaseReady: state.recipientBaseReady, refetchSlices: state.refetchSlices, syncCreatedUnits: state.syncCreatedUnits }
 } }))
 vi.mock('./hooks/useCalendarRealtime', () => ({ useCalendarRealtime: () => {} }))
@@ -83,6 +86,7 @@ beforeEach(() => {
   state.syncCreatedUnits.mockReset().mockResolvedValue(undefined)
   state.captureException.mockClear()
   state.ready = true
+  state.mapReady = true; state.mapError = false; state.retryMap.mockClear()
   state.moduleRequests = 0; state.moduleReady = 0; state.moduleReject = false; state.storeLoading = false; state.recipientBaseReady = false
   state.buildingReady = true; state.buildingError = false; state.retryBuilding.mockClear()
   state.mounts = 0
@@ -91,6 +95,32 @@ beforeEach(() => {
   state.auth.loading = false
   window.localStorage.clear()
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+})
+
+test.each(['cardId=1', 'informalId=2'])('App wires personal map verification and blocks its consumer: %s', async search => {
+  vi.stubEnv('VITE_PERSONAL_MAP_RETENTION_ENABLED', 'true')
+  vi.stubEnv('VITE_RECIPIENT_STORE_ENABLED', 'true')
+  state.auth.user = { id: 2, name: 'Volunteer', role: 'user' }
+  state.mapReady = false
+  const ui = () => <MemoryRouter initialEntries={[`/map?${search}`]}><App /></MemoryRouter>
+  const view = render(ui())
+  await screen.findByRole('button', { name: 'navigation' })
+  expect(state.mapRequest?.kind).toBe(search.startsWith('cardId') ? 'card' : 'informal')
+  expect(screen.queryByText('detail mounted')).toBeNull()
+  state.buildingReady = false; state.buildingError = true
+  view.rerender(ui())
+  fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
+  expect(state.retryBuilding).toHaveBeenCalledOnce()
+  expect(state.retryMap).not.toHaveBeenCalled()
+  state.buildingReady = true; state.buildingError = false
+  state.mapError = true
+  view.rerender(ui())
+  fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
+  expect(state.retryMap).toHaveBeenCalledOnce()
+  state.mapReady = true; state.mapError = false
+  view.rerender(ui())
+  await screen.findByText('detail mounted')
+  expect(state.mounts).toBe(1)
 })
 
 test.each(['reconnect', 'fallback'] as const)('unit-created %s consumes cancellations but reports genuine recovery failures', async source => {

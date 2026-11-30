@@ -1,5 +1,6 @@
 import { teamServiceEnabled } from '../config/teamService'
 import { RouteReadGate } from '../hooks/RouteReadGate'
+import { personalMapRetentionEnabled, personalMapTarget } from '../lib/personalMapRetention'
 import { useGroupTerritory } from '../features/groupTerritory/context'
 import { useMemo, useRef, useState } from 'react'
 import { assignedServiceScope, cardServiceLabel, scopeServiceBuildings } from '../utils/cardServiceScope'
@@ -426,6 +427,7 @@ export function DesktopApp({
   )
   const safeFocusedMapCardId =
     isUserMapScope && focusedMapCardId && !userVisibleMapCardIds.has(focusedMapCardId)
+      && !(personalMapRetentionEnabled() && personalMapTarget(location.pathname, location.search) === 'card')
       ? null
       : focusedMapCardId
   const safeFocusedMapBuildingId =

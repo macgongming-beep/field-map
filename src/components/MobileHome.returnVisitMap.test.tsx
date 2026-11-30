@@ -13,11 +13,22 @@ vi.mock('../hooks/useReturnVisitLogDetails', () => ({ useReturnVisitLogDetails: 
 vi.mock('./MobileMap', () => ({ MobileMap: (props: ComponentProps<typeof MobileMap>) =>
   <output data-testid="map-input">{JSON.stringify({ cards: props.cards.map(c => c.id),
     buildings: props.buildings.map(b => ({ id: b.id, units: b.units.map(u => u.id) })),
-    focused: props.focusedBuildingId, regular: props.regularVisitScope })}</output> }))
+    focused: props.focusedBuildingId, ...(props.focusedCardId != null ? { focusedCard: props.focusedCardId } : {}), regular: props.regularVisitScope })}</output> }))
 vi.mock('./MobileTerritory', () => ({ MobileTerritory: ({ onOpenRegularVisitMap }: { onOpenRegularVisitMap: (id: number) => void }) =>
   <button onClick={() => onOpenRegularVisitMap(7)}>open list map</button> }))
 
 afterEach(() => { cleanup(); vi.unstubAllEnvs() })
+
+test('revoked focused card stays an empty target rather than silently opening remaining cards', () => {
+  vi.stubEnv('VITE_PERSONAL_MAP_RETENTION_ENABLED', 'true')
+  const props = { language: 'en', actualRole: 'user', viewMode: 'user', currentVisitor: 'Me', currentUser: { id: 1, name: 'Me', role: 'user' },
+    allUsers: [], cards: [{ id: 4, assignedUsers: ['Me'] }] as TerritoryCard[],
+    buildings: [{ id: 11, cardId: 4, units: [] }] as unknown as Building[],
+    returnVisits: [], returnVisitLogs: [], calendarEvents: [], serviceSessions: [], visitHistories: [], cardBoundaries: [],
+    notices: [], territoryRegions: [] } as unknown as ComponentProps<typeof MobileHome>
+  render(<MemoryRouter initialEntries={['/map?cardId=3']}><MobileHome {...props} /></MemoryRouter>)
+  expect(JSON.parse(screen.getByTestId('map-input').textContent!)).toMatchObject({ focusedCard: 3, cards: [4] })
+})
 
 test('focused address-only visit does not display other personal return buildings', () => {
   const visit = { id: 7, buildingId: null, unitId: null, displayName: 'Address visit', address: 'Unlinked address',

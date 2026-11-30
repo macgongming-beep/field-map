@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { calendarReadScope, calendarWindowEnabled } from './hooks/calendarReadScope'
 import { useSettingsCalendarScope } from './hooks/useSettingsCalendarScope'
@@ -34,6 +34,7 @@ import { isAppLanguage, setCurrentLang } from './i18n'
 import { chooseAppScreen } from './utils/appScreen'
 import { recipientPreviewEnabled } from './lib/recipientPreview'
 import { recipientStoreEnabled } from './lib/recipientStore'
+import { personalMapRetentionEnabled, personalMapTarget } from './lib/personalMapRetention'
 import { recipientCardScopeEnabled } from './lib/recipientCardScope'
 import { ScopedCardContext } from './hooks/useCardDirectory'
 import { syncLanguageToServiceWorker } from './lib/swLanguage'
@@ -145,11 +146,16 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
   const requestedScope = calendarReadScope(location.pathname, location.search, calendarDemand.month, calendarDemand.full, windowedCalendar ? 'true' : 'false', undefined, actualRole, user?.name)
   const homeScope = calendarReadScope('/', '', '', false, windowedCalendar ? 'true' : 'false', undefined, actualRole, user?.name)
   const calendarScope = useSettingsCalendarScope(requestedScope, location.pathname, location.search, homeScope, windowedCalendar)
+  const personalMap = useMemo(() => {
+    const kind = personalMapTarget(location.pathname, location.search)
+    return recipientUser && personalMapRetentionEnabled() && kind
+      ? { key: `${location.key}:${location.search}`, kind } : undefined
+  }, [recipientUser, location.pathname, location.search, location.key])
 
   const {
     buildingScopeReady, buildingReadError, retryBuildingRead, buildingDetailReader, fullBuildingReader, serviceLabelSource, recipientBaseReady,
     calendarScopeReady, calendarReadError, retryCalendarRead, invalidateCalendarCache, refreshCalendarParticipants,
-    cards,
+    personalMapRead, cards,
     buildings,
     visitHistories,
     serviceSessions,
@@ -267,7 +273,7 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
     approveRestaurantRequest,
     rejectRestaurantRequest,
   } = useStore(storeEnabled, actualRole, recipientUser, calendarScope, user?.name,
-    buildingDemandForRoute(actualRole, location.pathname, location.search, isDesktop, mobileViewMode))
+    buildingDemandForRoute(actualRole, location.pathname, location.search, isDesktop, mobileViewMode), personalMap)
 
   // Phase 2: 캘린더/배정 Realtime → calendar slice만 refetch
   // (useUserChats가 이 책임을 갖고 있었으나 전체 fetchAll 호출하던 증폭점 제거)
@@ -454,6 +460,7 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
   // its detail and assignment editors wait behind TerritoryReadGate instead.
   const routeNeedsBuildings = needsBuildings && !routeSkipsTerritory(isDesktop, location.pathname) && !recipientEarlyRoute
   const needsCalendar = windowedCalendar && location.pathname !== '/calendar' && !homeCalendarDetail && !calendarScopeReady
+  const needsPersonalMap = personalMapRead?.ready === false
   const startupNeedsBuildings = routeStartupReadyEnabled() ? routeNeedsBuildings : needsBuildings && !recipientEarlyRoute
   if (startup && startupNeedsBuildings) {
     return buildingReadError
@@ -507,9 +514,9 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
           retry: () => { void retryCalendarRead().catch(() => {}) },
         } : null}>
         <RouteReadContext.Provider value={{
-          ready: !routeNeedsBuildings && !needsCalendar,
-          error: routeNeedsBuildings ? buildingReadError : needsCalendar && calendarReadError,
-          retry: () => { void (routeNeedsBuildings ? retryBuildingRead() : retryCalendarRead()).catch(() => {}) },
+          ready: !routeNeedsBuildings && !needsCalendar && !needsPersonalMap,
+          error: routeNeedsBuildings ? buildingReadError : needsPersonalMap ? personalMapRead.error : needsCalendar && calendarReadError,
+          retry: () => { if (routeNeedsBuildings) void retryBuildingRead().catch(() => {}); else if (needsPersonalMap) personalMapRead.retry(); else void retryCalendarRead().catch(() => {}) },
         }}>
         <TerritoryReadContext.Provider value={{
           ready: !needsBuildings,
