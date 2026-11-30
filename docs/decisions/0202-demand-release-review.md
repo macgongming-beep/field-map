@@ -1,7 +1,7 @@
 # Demand-read release review and production gates
 
 - Date: 2026-11-30
-- Status: integrated candidate verified; deployment outcome recorded below after publication.
+- Status: production deployed and public artifact verified.
 - Scope: 0191/0192/0194-0201, no DB or business-data migration.
 
 ## Review and integration
@@ -43,6 +43,11 @@ The native safe inset, font zoom compensation and update fixes remain.
   600ms. 40 total requests, 10 calendar requests; periods/resources each once.
   No further requests during four seconds after completion. This is not a
   typical latency estimate. Navigation during loading is programmatically sent.
+- Production-mode demo profile, WebKit: manual update check/running build work;
+  Settings/Zone remain aligned at 359/390/430/760px. Repeating the measured
+  812px dvh / 874px vh model gives all five tabs y=785, height=89, bottom=874.
+  No page errors or failed requests. Screenshot inspected. This is modeled
+  geometry, not another physical iPhone confirmation.
 
 Validation caveats: the first realtime run timed out waiting for refresh completion;
 instrumented rerun observed the real signals and all four scenarios passed without
@@ -94,3 +99,22 @@ checks; common notification badge ownership; foreground reads limited to current
 consumers. Do not extend cache lifetimes or drop assignment checks as shortcuts.
 Authenticated production business mutations are not part of release smoke;
 the actual write/cancel scenarios use demo only.
+
+## Production outcome
+
+- Follow-up code: `539e5fd`; integrated source and prebuilt archives retained
+  privately with hashes of every production source file.
+- All twelve prerequisite flags rechecked; only the seven listed flags added.
+- Staged deployment `dpl_GqEnDMcE8w3TCd8Sau8ddfQdqPzj` verified before promotion.
+- Artifact: `4ee18ae681eb42dfe5c3d9e5ee8d77947a9be6807e801a4eb831377764457717`.
+- Running production build: `20261130104457`.
+- All 25 public HTML/worker/manifest/JS/CSS files match the tested output.
+- Public WebKit 390px and Chromium 1440px: seven routes each redirect to the
+  login screen correctly, no page errors, failed assets or business writes.
+  This is an unauthenticated deployment smoke, not an authenticated production
+  save/cancel test; those flows were exercised against actual demo DB above.
+- Demo remains `dpl_nPMYMYqJtTyb6GksA3vxNf7vxDoP`; no DB migration or production
+  record changes. Automatic Git deployments remain disabled for both projects.
+- Installed clients need the usual explicit update. Physical confirmation of
+  the earlier layout fix is from the user; this exact integrated production
+  release has browser/model verification, not another physical-device test.
