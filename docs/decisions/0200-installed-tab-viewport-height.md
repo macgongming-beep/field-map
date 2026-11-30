@@ -2,7 +2,7 @@
 
 - Date: 2026-11-30
 - Scope: demo mobile tab shell in standalone display mode only; CSS only.
-- Status: candidate tested against the device's measurements; physical confirmation pending.
+- Status: demo deployed after measured-geometry tests; physical confirmation pending.
 
 ## Actual device evidence
 
@@ -64,3 +64,18 @@ Rollback is the standalone CSS override only; no data or cache reset is needed.
 
 Physical confirmation remains necessary: the modeled geometry establishes the
 height-selection bug, but does not emulate the installed iPhone compositor.
+
+## Published demo
+
+- Code `495b56a`; running build `20261130073816`.
+- Deployment `dpl_DX14gY2QU6k9uCuBpF7iH9sNWZJC`.
+- Artifact `82c11260ffb94ffea4ad607c4021d379d3bfd259befeea26865bd582bff9a3c4`.
+- Public HTML/worker/JS/CSS: all 30 files byte-match the verified prebuilt output.
+- Integrated WebKit with real demo API and modeled device CSS: Home, Calendar,
+  My Service, Zone and Settings all have nav top=785, height=89, bottom=874.
+  No page errors or failed requests in the local integrated check. Normal browser
+  Settings/update-check and 359/430/760px layouts also pass. Business writes blocked.
+- Production remains `dpl_9ZnCWF1csVZzGARTjmAk5fCKXLEo`, unchanged.
+- Public WebKit repeats the five modeled-device routes with the same geometry.
+  No page errors or failed business requests; one canceled Vercel analytics request
+  is recorded separately. This is still not physical-device confirmation.
