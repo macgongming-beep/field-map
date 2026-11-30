@@ -5,12 +5,12 @@ const callbacks = vi.hoisted(() => ({ value: null as unknown as {
   onNeedRefresh: () => void
 } }))
 vi.mock('virtual:pwa-register', () => ({ registerSW: (value: typeof callbacks.value) => { callbacks.value = value } }))
-let registration: EventTarget & { waiting: { state: string } | null; installing: (EventTarget & { state: string }) | null; update: ReturnType<typeof vi.fn> }
+let registration: EventTarget & { active: { state: string } | null; waiting: { state: string } | null; installing: (EventTarget & { state: string }) | null; update: ReturnType<typeof vi.fn> }
 let focusHandlers: EventListener[] = []
 let visibilityHandlers: EventListener[] = []
 beforeEach(() => {
   vi.resetModules(); vi.useFakeTimers()
-  registration = Object.assign(new EventTarget(), { waiting: null, installing: null, update: vi.fn().mockResolvedValue(undefined) })
+  registration = Object.assign(new EventTarget(), { active: { state: 'activated' }, waiting: null, installing: null, update: vi.fn().mockResolvedValue(undefined) })
   focusHandlers = []; visibilityHandlers = []
   const win = window.addEventListener.bind(window), doc = document.addEventListener.bind(document)
   vi.spyOn(window, 'addEventListener').mockImplementation((type, fn, options) => {
@@ -91,5 +91,22 @@ test('successful check without a replacement reports no update; first install is
   registration.installing = worker; registration.dispatchEvent(new Event('updatefound'))
   worker.state = 'activated'; registration.installing = null
   worker.dispatchEvent(new Event('statechange')); await vi.runAllTicks()
+  expect(api.isUpdateAvailable()).toBe(false)
+})
+
+test('a library notification without a waiting worker does not invent an update', async () => {
+  const api = await setup()
+  callbacks.value.onNeedRefresh()
+  expect(api.isUpdateAvailable()).toBe(false)
+  registration.waiting = { state: 'installed' }
+  callbacks.value.onNeedRefresh()
+  expect(api.isUpdateAvailable()).toBe(true)
+})
+
+test('first installation transient waiting state is not an upgrade from an existing worker', async () => {
+  registration.active = null
+  registration.waiting = { state: 'installed' }
+  const api = await setup()
+  callbacks.value.onNeedRefresh()
   expect(api.isUpdateAvailable()).toBe(false)
 })

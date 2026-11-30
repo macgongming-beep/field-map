@@ -13,7 +13,9 @@ function announceUpdate() {
 }
 
 function detectWaitingUpdate() {
-  if (_swRegistration?.waiting?.state === 'installed') announceUpdate()
+  const active = _swRegistration?.active
+  const waiting = _swRegistration?.waiting
+  if (active?.state === 'activated' && waiting?.state === 'installed' && waiting !== active) announceUpdate()
   return _updateAvailable
 }
 
@@ -82,7 +84,7 @@ registerSW({
   // 다른 탭에서 사용자가 적용한 경우도 새 controller 이후 한 번만 갱신한다.
   onNeedReload: reloadOnce,
   onNeedRefresh() {
-    announceUpdate()
+    detectWaitingUpdate()
   },
   onOfflineReady() {
     console.log('[PWA] Offline ready')

@@ -29,8 +29,9 @@ tests prove the physical iPhone's update failure or bottom-gap fix.
   bounded wait are distinct failures. Keep a retry; never label those latest.
 - Read the registration's real installed waiting worker when registered, after
   native updatefound/statechange, on manual check and foreground return. This
-  reconciles a missed library event. A first install without a waiting worker is
-  not an update. Existing network-check intervals remain unchanged.
+  reconciles a missed library event. Require a distinct, already activated old
+  worker too: a first install's transient waiting state is not an update. Library
+  callbacks are hints, not proof of an update. Network-check intervals are unchanged.
 - Subscribe with useSyncExternalStore so render/subscription races cannot lose
   availability. Duplicate update notifications do not duplicate the prompt.
 - Show the build stamp embedded in the loaded HTML, not a value fetched from the
@@ -51,15 +52,16 @@ shipping a new client cannot retroactively change the old client's UI.
 
 ## Verification
 
-- Full workspace: 320 files / 3,444 tests pass. Build and lint pass; exact integrated
+- Full workspace: 320 files / 3,446 tests pass. Build and lint pass; exact integrated
   demo source builds, preserving its extra role/Zone work and environment flags.
 - New unit coverage: waiting worker at registration without library callback;
   native install completion; foreground inside cooldown; missing registration;
   failed request; slow installation; first install; always-visible manual card;
   retry after failure; explicit apply only; render/subscription race; EN/ZH text.
 - Deliberate mutations caught: mobile hiding (5 failures), ignore waiting worker
-  (4), remove native update listener (2), failed check -> false (1), unregistered
-  check -> false (1). Assertions, not setup/build errors.
+  (5), remove native update listener (2), failed check -> false (1), unregistered
+  check -> false (1), trust an unconfirmed library event (2), treat a transient
+  first-install waiting state as an upgrade (1). Assertions, not setup/build errors.
 - Actual old/new app assets, WebKit with real service workers and demo account:
   notice -> explicit update -> retained login -> 14 role-specific navigation
   screens across volunteer/leader/admin. Each Settings screen shows the running
@@ -85,3 +87,17 @@ Rollback is the previous demo artifact; there is no DB rollback. Do not ask user
 to delete the installed app or clear login/site storage to diagnose this report.
 Next physical check: Settings -> App update -> compare the running build stamp.
 An absent update notice by itself is not proof that the installed app is old.
+
+## Fresh-install follow-up during public verification
+
+The first demo candidate (`cacefaa`, build `20261130063522`) showed an update notice
+on a fresh WebKit installation. Once settled, its real registration had an active
+worker and no waiting worker, but the notice stayed latched. A local fresh-install
+rehearsal reproduced this after removing blind library trust as well: the native
+first-install transient waiting state also needed the old-active-worker condition.
+
+Added that condition and a mutation-proven regression test. Final local fresh
+WebKit installation, actual demo login and manual Settings check: no false update,
+no page errors/failed requests; running stamp `20261130064646`. The worker is
+activated with no waiting replacement. This is a separately found false-positive
+case, not proof of why the user's installed phone failed to show its notice.
