@@ -1690,7 +1690,7 @@ export function MobileHome({
                 </button>
 
                 <p className="mobile-settings-version">
-                  {IS_DEMO ? 'Field Map · Demo · v1.0.0' : t(language, 'settings.version')}
+                  {IS_DEMO ? 'Field Map · Demo' : 'Field Map'}
                 </p>
               </div>
             } />

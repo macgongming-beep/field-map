@@ -6,6 +6,17 @@ let _updateAvailable = false
 let _swRegistration: ServiceWorkerRegistration | null = null
 const _updateListeners = new Set<() => void>()
 
+function announceUpdate() {
+  if (_updateAvailable) return
+  _updateAvailable = true
+  _updateListeners.forEach(cb => cb())
+}
+
+function detectWaitingUpdate() {
+  if (_swRegistration?.waiting?.state === 'installed') announceUpdate()
+  return _updateAvailable
+}
+
 export function isUpdateAvailable() {
   return _updateAvailable
 }
@@ -17,32 +28,32 @@ export function onUpdateAvailable(cb: () => void) {
 
 /** 수동 업데이트 확인 — 새 SW가 있는지 즉시 검사 */
 export async function checkForUpdate(): Promise<boolean> {
-  if (!_swRegistration) return false
-  try {
-    await _swRegistration.update()
-  } catch (e) {
-    console.warn('[PWA] update check failed:', e)
-    return _updateAvailable
-  }
+  if (!_swRegistration) throw new Error('Update registration not ready')
+  if (detectWaitingUpdate()) return true
+  await _swRegistration.update()
   // update() 만으로는 새 SW install 완료 보장 안 됨.
   // installing SW 가 있으면 'installed' 상태까지 최대 5초 대기.
   // (onNeedRefresh 가 install 후 비동기 fire → _updateAvailable 가 true 가 됨)
   const installing = _swRegistration.installing
   if (installing && installing.state !== 'installed' && installing.state !== 'activated') {
     await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, 5000)
+      const finish = () => {
+        clearTimeout(timer)
+        installing.removeEventListener('statechange', handler)
+        resolve()
+      }
+      const timer = setTimeout(finish, 5000)
       const handler = () => {
         if (installing.state === 'installed' || installing.state === 'activated' || installing.state === 'redundant') {
-          clearTimeout(timer)
-          installing.removeEventListener('statechange', handler)
-          // onNeedRefresh 는 statechange 이후 한 틱 뒤에 fire 될 수 있으므로 작은 여유
-          setTimeout(resolve, 100)
+          finish()
         }
       }
       installing.addEventListener('statechange', handler)
     })
   }
-  return _updateAvailable
+  if (detectWaitingUpdate()) return true
+  if (installing && installing.state !== 'activated') throw new Error('Update installation not confirmed')
+  return false
 }
 
 let applying: Promise<void> | null = null
@@ -71,8 +82,7 @@ registerSW({
   // 다른 탭에서 사용자가 적용한 경우도 새 controller 이후 한 번만 갱신한다.
   onNeedReload: reloadOnce,
   onNeedRefresh() {
-    _updateAvailable = true
-    _updateListeners.forEach((cb) => cb())
+    announceUpdate()
   },
   onOfflineReady() {
     console.log('[PWA] Offline ready')
@@ -80,18 +90,36 @@ registerSW({
   onRegistered(swRegistration) {
     if (swRegistration) {
       _swRegistration = swRegistration
+      // Reconcile the browser's waiting worker even if a library event was missed.
+      const watched = new WeakSet<ServiceWorker>()
+      const inspect = () => {
+        detectWaitingUpdate()
+        const worker = swRegistration.installing
+        if (!worker || watched.has(worker)) return
+        watched.add(worker)
+        const changed = () => {
+          if (['installed', 'activated', 'redundant'].includes(worker.state)) {
+            worker.removeEventListener('statechange', changed)
+          }
+          queueMicrotask(detectWaitingUpdate)
+        }
+        worker.addEventListener('statechange', changed)
+      }
+      swRegistration.addEventListener('updatefound', inspect)
+      inspect()
       console.log('[PWA] Service Worker registered')
       // 주기적으로 업데이트 확인 (30분마다)
       setInterval(() => {
-        swRegistration.update().catch(() => {})
+        void checkForUpdate().catch(() => {})
       }, 30 * 60 * 1000)
       // 포커스/가시성 변경 시에도 확인 (마지막 체크가 10분 넘었으면)
       let lastCheck = Date.now()
       const onVisible = () => {
         if (document.hidden) return
+        detectWaitingUpdate()
         if (Date.now() - lastCheck < 10 * 60 * 1000) return
         lastCheck = Date.now()
-        swRegistration.update().catch(() => {})
+        void checkForUpdate().catch(() => {})
       }
       document.addEventListener('visibilitychange', onVisible)
       window.addEventListener('focus', onVisible)

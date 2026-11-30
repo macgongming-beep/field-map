@@ -11,6 +11,7 @@ export default defineConfig(({ mode }) => {
   const appLabel = env.VITE_APP_LABEL?.trim() || (isDemo ? 'DEMO' : '')
   const installName = env.VITE_APP_NAME?.trim() || (isDemo ? 'Field Map DEMO' : 'Field Map')
   const appTitle = appLabel ? `${installName} - ${appLabel}` : installName
+  const buildId = new Date().toISOString().replace(/\D/g, '').slice(0, 14)
   const appUrl = env.VITE_APP_URL?.trim() || (isDemo ? 'https://chinese-territory-app-demo.vercel.app/' : '')
   const appDescription = env.VITE_APP_DESCRIPTION?.trim() || (isDemo
     ? 'Field Map 데모 버전입니다. 자유롭게 기능을 둘러보세요.'
@@ -26,6 +27,7 @@ export default defineConfig(({ mode }) => {
           .replaceAll('__FIELD_MAP_TITLE__', appTitle)
           .replaceAll('__FIELD_MAP_DESCRIPTION__', appDescription)
           .replaceAll('__FIELD_MAP_URL__', appUrl)
+          .replaceAll('__FIELD_MAP_BUILD__', buildId)
       },
     },
     VitePWA({

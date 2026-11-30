@@ -1,27 +1,23 @@
 // PWA 업데이트 상태 + 적용 훅
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState, useSyncExternalStore } from 'react'
 import { applyUpdate, checkForUpdate, isUpdateAvailable, onUpdateAvailable } from '../lib/pwa'
 import { showToast } from '../lib/toast'
 import { msg } from '../lib/msg'
 
 export function useAppUpdate() {
-  const [updateAvailable, setUpdateAvailable] = useState<boolean>(isUpdateAvailable())
+  const updateAvailable = useSyncExternalStore(onUpdateAvailable, isUpdateAvailable, () => false)
   const [checking, setChecking] = useState(false)
+  const [checkFailed, setCheckFailed] = useState(false)
   const [applying, setApplying] = useState(false)
-
-  useEffect(() => {
-    const off = onUpdateAvailable(() => setUpdateAvailable(true))
-    return () => {
-      off()
-    }
-  }, [])
 
   const check = useCallback(async () => {
     setChecking(true)
+    setCheckFailed(false)
     try {
-      const has = await checkForUpdate()
-      setUpdateAvailable(has)
-      return has
+      return await checkForUpdate()
+    } catch {
+      setCheckFailed(true)
+      return null
     } finally {
       setChecking(false)
     }
@@ -38,5 +34,5 @@ export function useAppUpdate() {
     }
   }, [])
 
-  return { updateAvailable, checking, applying, check, apply }
+  return { updateAvailable, checking, checkFailed, applying, check, apply }
 }
