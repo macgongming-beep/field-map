@@ -6138,7 +6138,7 @@ button:focus-visible {
   display: contents;
 }
 
-/* Demo: keep the menu in normal flow, outside the page's scroll container. */
+/* Opt-in: keep the menu in normal flow, outside the page's scroll container. */
 @media (max-width: 979px) {
   .app-shell--tab-layout {
     display: flex;

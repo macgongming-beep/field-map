@@ -4,6 +4,7 @@
 // 만났을 때, 논리가 맞는지 배선이 틀렸는지 가르려면 이 함수만 따로 돌려봐야 한다.
 // 실제로 그렇게 해서 원인(호출부가 데이터를 안 넘김)을 찾았다.
 import type { Building, CalendarEvent, EventInformalAssignment, EventRestaurantAssignment, InformalAsset, TerritoryCard } from '../../types'
+import { sharedAssignmentSourceIds } from '../../lib/sharedAssignmentSourceIds'
 
 function getAssignmentCardIds(assignment: CalendarEvent['cardAssignments'][number]) {
   const ids = assignment.assignedCardIds?.length
@@ -27,6 +28,7 @@ export function buildSharedAssignmentTeams(
   const assetNameById = new Map(informalAssets.map((a) => [a.id, a.name]))
   const buildingById = new Map(buildings.map((building) => [building.id, building]))
   const grouped = new Map<string, { members: string[]; cardIds: number[] }>()
+  const sourceIds = sharedAssignmentSourceIds(event)
 
   event.cardAssignments.forEach((assignment) => {
     const cardIds = getAssignmentCardIds(assignment)
@@ -45,11 +47,11 @@ export function buildSharedAssignmentTeams(
     const cardNames = team.cardIds.map((id) => cardNameById.get(id)).filter((name): name is string => Boolean(name))
     const informalNames = informalAssignments
       // 저장소에는 모든 일정의 배정이 있으므로 반드시 일정과 팀원을 함께 좁힌다.
-      .filter((assignment) => assignment.eventId === event.id && mine.has(assignment.userName))
+      .filter((assignment) => sourceIds.has(assignment.eventId) && mine.has(assignment.userName))
       .map((assignment) => assetNameById.get(assignment.assetId))
       .filter((name): name is string => Boolean(name))
     const restaurantNames = restaurantAssignments
-      .filter((assignment) => assignment.eventId === event.id && mine.has(assignment.userName))
+      .filter((assignment) => sourceIds.has(assignment.eventId) && mine.has(assignment.userName))
       .map((assignment) => {
         if (restaurantLabel) return restaurantLabel(assignment)
         const building = buildingById.get(assignment.buildingId)

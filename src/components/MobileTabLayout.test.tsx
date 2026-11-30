@@ -13,8 +13,11 @@ function Fixture() {
   </MobileTabLayout>
 }
 
-test('demo separates scrollable content and navigation without remounting inputs', () => {
-  vi.stubEnv('VITE_DEMO_MODE', 'true')
+test.each([
+  ['true', undefined], ['false', 'true'], ['true', 'true'],
+])('enabled layout separates scrolling without remounting inputs (demo=%s, flag=%s)', (demo, flag) => {
+  vi.stubEnv('VITE_DEMO_MODE', demo)
+  vi.stubEnv('VITE_MOBILE_TAB_LAYOUT_ENABLED', flag)
   const { container } = render(<MemoryRouter initialEntries={['/settings']}><Fixture /></MemoryRouter>)
   const main = screen.getByRole('main')
   const content = container.querySelector('.mobile-route-content')!
@@ -32,8 +35,11 @@ test('demo separates scrollable content and navigation without remounting inputs
   expect(input).toHaveValue('Unsaved draft')
 })
 
-test('production retains the existing document-scroll layout', () => {
-  vi.stubEnv('VITE_DEMO_MODE', 'false')
+test.each([
+  ['false', undefined], ['false', 'false'], ['true', 'false'],
+])('disabled layout retains document scrolling (demo=%s, flag=%s)', (demo, flag) => {
+  vi.stubEnv('VITE_DEMO_MODE', demo)
+  vi.stubEnv('VITE_MOBILE_TAB_LAYOUT_ENABLED', flag)
   const { container } = render(<MemoryRouter initialEntries={['/settings']}><Fixture /></MemoryRouter>)
   expect(screen.getByRole('main')).not.toHaveClass('app-shell--tab-layout')
   expect(screen.getByRole('main')).toHaveStyle({ paddingBottom: '72px' })

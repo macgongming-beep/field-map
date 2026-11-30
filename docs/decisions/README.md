@@ -213,6 +213,7 @@ Mobile tab spacing: [0198 Demo inner scrolling and normal-flow navigation](0198-
 Physical-device follow-up: [0199 Local iPhone layout measurements](0199-local-iphone-layout-diagnostics.md)
 Measured height fix: [0200 Standalone tab shell uses full vh](0200-installed-tab-viewport-height.md)
 Post-confirmation cleanup: [0201 Remove obsolete navigation workarounds](0201-bottom-navigation-cleanup.md)
+Demand release: [0202 Integrated review, gates and verification](0202-demand-release-review.md)
 
 ```markdown
 # 제목

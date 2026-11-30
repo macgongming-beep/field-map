@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { usePlaceLabels } from '../hooks/useServiceLabels'
+import { sharedAssignmentSourceIds } from '../lib/sharedAssignmentSourceIds'
 import { CalendarReadGate } from '../hooks/CalendarReadGate'
 import { MeetingEditor } from '../features/meetingNotes/MeetingEditor'
 import { askNotifyOnEventEdit } from '../lib/askNotify'
@@ -1009,8 +1010,9 @@ function SharedAssignmentTeams({ event, cards, informalAssets = [], eventInforma
   eventRestaurantAssignments?: EventRestaurantAssignment[]
 }) {
   const names = useSharedCardNames(event, cards)
+  const sourceIds = sharedAssignmentSourceIds(event)
   const places = usePlaceLabels(event.assignmentStatus === 'shared'
-    ? eventRestaurantAssignments.filter(assignment => assignment.eventId === event.id) : [], buildings)
+    ? eventRestaurantAssignments.filter(assignment => sourceIds.has(assignment.eventId)) : [], buildings)
   if (event.assignmentStatus !== 'shared') return null
 
   const teams = buildSharedAssignmentTeams(event, names.cards, informalAssets, eventInformalAssignments, buildings, eventRestaurantAssignments, assignment => {

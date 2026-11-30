@@ -98,15 +98,16 @@ afterEach(() => {
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
 })
-test('shared desktop teams keep other-team restaurant names with no full buildings', async () => {
+test.each([91, 92])('shared desktop teams keep restaurant names from source %s without full buildings', async sourceEventId => {
   placeReads.mockResolvedValue([{ id: 31, cardId: 2, name: 'Other team restaurant', address: 'Address', lat: 1, lng: 1, units: [] }])
-  const shared = { ...event, assignmentStatus: 'shared', cardAssignments: [
+  const shared = { ...event, assignmentStatus: 'shared', assignmentTogetherIds: sourceEventId === event.id ? undefined : [event.id, sourceEventId], cardAssignments: [
     { id: 1, eventId: event.id, userName: '봉사자', assignedCardId: 1, teamKey: 'a' },
     { id: 2, eventId: event.id, userName: 'Other team member', assignedCardId: null, teamKey: 'b' },
   ] }
   render(<MemoryRouter><ServiceLabelContext.Provider value={{ storePlaces: false, revision: 0 }}>
     <DesktopCalendar {...(calendarProps({ events: [shared], buildings: [], eventRestaurantAssignments: [
-      { id: 9, eventId: event.id, userName: 'Other team member', buildingId: 31, unitId: null },
+      { id: 9, eventId: sourceEventId, userName: 'Other team member', buildingId: 31, unitId: null },
+      { id: 10, eventId: 999, userName: 'Other team member', buildingId: 32, unitId: null },
     ] }) as never)} />
   </ServiceLabelContext.Provider></MemoryRouter>)
   expect(await screen.findByText('Other team restaurant')).toBeTruthy()
