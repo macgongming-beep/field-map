@@ -111,7 +111,9 @@ case, not proof of why the user's installed phone failed to show its notice.
 - Public WebKit, actual demo admin account in three view modes: all 14 available
   navigation screens render. Every Settings screen keeps the manual check and
   correct running stamp; checks complete with no new update. No page errors or
-  failed requests; worker activated, no waiting replacement, no false prompt.
+  failed app/API requests. One `/_vercel/insights/script.js` request was canceled;
+  do not describe the entire network trace as failure-free. Worker activated,
+  no waiting replacement, no false prompt.
 - Chromium/WebKit explicit-update rehearsals were repeated after the final
   first-install guard. Their online checks pass; the separately documented
   WebKit offline-import limitation remains unchanged.
