@@ -1,7 +1,7 @@
 # Production bottom-navigation regression: layout-only rollback
 
 - Date: 2026-11-30
-- Status: layout-only rollback deployed; physical confirmation still required.
+- Status: layout-only rollback deployed; user confirmed the restored layout works.
 - Scope: one build-time flag, no application source or DB changes.
 
 ## Physical report
@@ -64,3 +64,10 @@ during this emergency production rollback.
 - Public WebKit/Chromium seven-route unauthenticated smoke passes without page
   errors, missing assets or business writes. This does not verify a logged-in
   physical phone's footer; the restored fixed layout was browser-tested above.
+
+## User confirmation and demo follow-up
+
+The user subsequently reported that the restored layout works and requested
+the same check on demo. See 0204 for the separate demo build and query audit.
+Keep normal-flow navigation disabled; this confirmation does not establish a
+universal viewport-height formula.

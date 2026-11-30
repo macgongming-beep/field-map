@@ -215,6 +215,7 @@ Measured height fix: [0200 Standalone tab shell uses full vh](0200-installed-tab
 Post-confirmation cleanup: [0201 Remove obsolete navigation workarounds](0201-bottom-navigation-cleanup.md)
 Demand release: [0202 Integrated review, gates and verification](0202-demand-release-review.md)
 Production footer regression: [0203 Layout-only rollback](0203-production-bottom-nav-rollback.md)
+Demo follow-up: [0204 Fixed footer, missing reuse flags and next query targets](0204-demo-fixed-navigation-and-read-audit.md)
 
 ```markdown
 # 제목
