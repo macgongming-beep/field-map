@@ -1,7 +1,7 @@
 # Calendar and My Service: first-entry read plans
 
 - Date: 2026-11-30
-- Scope: demo candidate, no schema or production change.
+- Scope: deployed on demo, no schema or production change.
 - Flag: `VITE_ENTRY_READ_DEMAND_ENABLED=true`, explicit opt-in even on demo.
 - Prerequisites: `VITE_SHARED_READ_FRESHNESS_ENABLED` and
   `VITE_SHARED_READ_FAILURE_GUARD_ENABLED`. Missing guards disable this feature.
@@ -86,8 +86,32 @@ checks remain. Do not claim it has no waits or that cancellation became cheaper.
 
 Preserve the current demo's role-preview, zone, bottom-navigation and building
 demand changes when integrating; this workspace is not its complete baseline.
-Production remains untouched. Published-asset and browser smoke results will be
-recorded after demo release.
+Production remains untouched. Code commit: `f8ac882`. Demo deployment:
+`dpl_D5swDgkpG361spcXwmj27CfqPWMV`; verified artifact:
+`d423a15d575c20c19aac5be38e2565c63e2076c98675ad95bad8414d7f480bbd`.
+All 30 public HTML/service-worker/JS/CSS files match byte-for-byte. Production
+remains `dpl_9ZnCWF1csVZzGARTjmAk5fCKXLEo`.
+
+Candidate WebKit UI checks at 390px and 1440px passed against the actual demo API.
+The mobile month makes nine cold requests and does not read buildings, sessions,
+resources or return visits. Holding the detail resource reply keeps actual
+assignment detail hidden; releasing it opens the real detail screen. Both sizes'
+volunteer My Service make 27 cold requests without buildings/history/periods or
+restaurant requests. Page errors and unexpected writes: zero. Screenshots were
+inspected. Tests block service workers and simulate WebKit, not a physical iPhone
+PWA update. Desktop calendar retains full initialization (56 requests in this UI
+scenario); opening mobile detail also adds its existing full/panel reads (64).
+These are intentional deferrals, not a claim that every end-to-end workflow has
+fewer requests. Automatic stale-session closure is stubbed in the read-only UI
+harness, not disabled in the app's service/full plan.
+
+The same WebKit checks passed on the published demo with identical counts at both
+widths, no page errors and no prohibited writes. One preceding public run reported
+WebKit access-control errors during desktop route changes. It did not reproduce
+after requiring two seconds of request inactivity before harness navigation,
+instead of 350ms. This suggests a navigation/interception timing issue but does
+not prove its cause; retain the failed-run observation rather than treating it as
+an app fix. Cold entry and delayed detail gating passed in the final public run.
 
 Rollback: set `VITE_ENTRY_READ_DEMAND_ENABLED=false` and rebuild. Original eager
 startup returns; settings-only demand and earlier cache optimizations remain
