@@ -1,7 +1,8 @@
 # Calendar first-connection gap recovery
 
 - Date: 2026-11-30
-- Status: demo deployed; production unchanged, independent review pending.
+- Status: demo deployed; production unchanged. Review 0206 withholds approval
+  until restaurant/informal assignment recovery is included.
 - Scope: calendar/assignment subscription only. No DB migrations or layout changes.
 
 ## Why
