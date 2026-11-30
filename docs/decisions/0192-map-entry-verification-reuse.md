@@ -1,7 +1,7 @@
 # Reuse fresh assignment proof on recipient map entry
 
 - Date: 2026-11-30
-- Status: verified demo candidate; production unchanged
+- Status: demo deployed and public checks passed; production unchanged
 - Follow-up to 0191; no schema or permission changes.
 
 ## Cause and change
@@ -83,3 +83,14 @@ content/list section, and PC from installed iPhone PWA. This issue is not marked
 Ignored `backups/map-verify-20261130/`: exact source, mutation results, full test
 log, before/after browser network reports/screenshots, live DB harness results,
 layout measurements. Public deployment byte verification is recorded after publish.
+
+## Published demo
+
+- Code `64bb4d0`; deployment `dpl_3i7zbHWR44umtZWCnsjVvAio3sZw`.
+- Artifact `b5ca0d39e00df88d1dd54c74ecd63afd4228e9b86226d195e78c58d529c35756`;
+  public index, worker and JavaScript assets (23 files) byte-match the tested build.
+- Production remained `dpl_9ZnCWF1csVZzGARTjmAk5fCKXLEo`.
+- Public repeat map: 1.796s visible, 2.623s including observation, 22 requests,
+  zero detail GETs, same card/unit count and no page errors. This second sample
+  illustrates timing variability; do not promise exactly 1.3s for every return.
+- Bottom-section report remains unresolved, with clarification requested.
