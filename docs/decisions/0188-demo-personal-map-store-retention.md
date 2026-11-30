@@ -146,7 +146,8 @@ should use their normal update prompt before manual verification.
   measurement above starts from My Service, whose scope matches the map.
 - No fresh DB save/cancel was performed by this read-only browser script. Automated
   tests verify assignment changes, another team, ended sessions and stale writes.
-- Independent review and production approval remain separate next steps.
+- Independent review corrections and the separately approved production transition
+  are recorded below and in [0189](0189-production-route-startup-personal-map.md).
 
 ## Independent Review Follow-up
 
@@ -167,3 +168,9 @@ The separate-context review found two P2 issues before production:
 Production already has the two protective settings enabled, but the conditional
 bug is corrected rather than relying on that deployment detail. The user approved
 both stages for production after review; final verification is recorded in 0189.
+
+The corrected demo was deployed as `dpl_CJH9sx7ooEfaGXgdu8UrhYNviDJ2`, artifact
+`8ba4558c59c391a2e924e060e7fbf8e2290739be72068ca55026a3ae37e5c28d`. Its 23 public
+execution files matched. Repeated real-demo browser checks passed with the same
+25/23 round-trip counts, slow responses, failure/retry and cold entry. The separate
+final reviewer reported no remaining blockers; see 0189 for counts and limits.

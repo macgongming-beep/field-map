@@ -3,6 +3,9 @@
 Date: 2026-11-30 (Asia/Seoul)
 Status: demo validation; production approval is separate.
 
+Follow-up: the user approved both architecture stages for production; the reviewed
+integration and deployment are recorded in [0189](0189-production-route-startup-personal-map.md).
+
 ## Scope
 
 Stage 1 of the 0186 architecture audit. This is a readiness/error-boundary fix,
