@@ -87,3 +87,23 @@ is independent; revert its focused inset/zoom change to undo this candidate.
 
 Before production: review the new ownership tests and get physical confirmation
 that the updated demo's Home/Calendar/Zone bottom navigation no longer enlarges.
+
+## Published demo verification
+
+- Code: `97c8331`.
+- Demo deployment: `dpl_EcxYgX8p8zhbweuv7bBXTWHf9AhK`.
+- Artifact: `f16cd2b27fab8d1c6045f1164577a0245bd09473c07df56231c6e8e767498d0b`.
+- All 30 public HTML/worker/JS/CSS files byte-match the tested artifact.
+- Production still `dpl_9ZnCWF1csVZzGARTjmAk5fCKXLEo`; no production changes.
+- Public WebKit at 390px/1440px repeats the candidate cold-entry/detail checks
+  with the same request counts; no page errors or unexpected writes.
+- Public leader preview: Home, Calendar, My Service, Zone, Settings all have a
+  61px footer ending at y=843.98 in an 844px viewport. Screenshots inspected.
+  This ordinary WebKit browser has a zero native safe-area inset; it verifies
+  route consistency, not the installed iPhone's gesture area. Separate injected
+  inset tests above verify the standalone cap. Physical outcome is still unknown.
+
+Re-review checklist: flags-off late cancellation, abandoned-entry retries,
+same-plan re-entry ownership, detail gating and the standalone-only inset cap.
+No additional blocking data issue found in the follow-up inspection; this is
+the implementing agent's recheck, not a claim of another external review.
