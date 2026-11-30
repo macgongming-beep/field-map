@@ -4,6 +4,11 @@
 - Status: demo deployed; physical iPhone confirmation required.
 - Scope: mobile layout only. No database, read/cache, assignment or save changes.
 
+Physical follow-up: the user's subsequent screenshot still shows the gap, now
+on Settings too. This candidate did not resolve their device. See
+[0199](0199-local-iphone-layout-diagnostics.md); measure the actual installed
+viewport before changing layout again.
+
 ## Why another change
 
 The user confirmed updates now arrive, but the installed iPhone demo still has

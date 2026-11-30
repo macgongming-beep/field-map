@@ -37,6 +37,7 @@ import { NotificationSettings } from './NotificationSettings'
 import { LocationPermissionSettings } from './LocationPermissionSettings'
 import { AppUpdateCard } from './AppUpdateCard'
 import { MobileTabLayout } from './MobileTabLayout'
+import { MobileLayoutDiagnostics } from './MobileLayoutDiagnostics'
 import { AppHeader } from './AppHeader'
 import { findReturnVisitBuilding, findReturnVisitUnit, formatRelativeVisitDate, getLatestReturnVisitDate, getUserReturnVisits, normalizeVisitorName } from '../utils/returnVisits'
 import { returnVisitMapPath } from '../utils/returnVisitMapPath'
@@ -1446,6 +1447,8 @@ export function MobileHome({
                   </div>
                   <span className="mobile-settings-chevron" aria-hidden="true">›</span>
                 </button>
+
+                <MobileLayoutDiagnostics />
 
                 {actualRole === 'admin' && (
                   <section className="mobile-settings-switch" aria-label={msg('화면 보기 전환')}>
