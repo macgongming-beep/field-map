@@ -101,3 +101,21 @@ WebKit installation, actual demo login and manual Settings check: no false updat
 no page errors/failed requests; running stamp `20261130064646`. The worker is
 activated with no waiting replacement. This is a separately found false-positive
 case, not proof of why the user's installed phone failed to show its notice.
+
+## Final published verification
+
+- Code: `cacefaa` + `f524742`; final running stamp `20261130064646`.
+- Demo: `dpl_7ujADoAebSubeiHpdVg1niatb6Av`.
+- Artifact: `0e9055dbbf231cdbbc1451b704c343f26d437be7417663a02b9740fcaff4d2ce`.
+- All 30 public HTML/worker/JS/CSS files match the verified artifact.
+- Public WebKit, actual demo admin account in three view modes: all 14 available
+  navigation screens render. Every Settings screen keeps the manual check and
+  correct running stamp; checks complete with no new update. No page errors or
+  failed requests; worker activated, no waiting replacement, no false prompt.
+- Chromium/WebKit explicit-update rehearsals were repeated after the final
+  first-install guard. Their online checks pass; the separately documented
+  WebKit offline-import limitation remains unchanged.
+- Production is still `dpl_9ZnCWF1csVZzGARTjmAk5fCKXLEo`.
+
+The user's installed iPhone still needs to report its displayed running stamp.
+Do not claim physical-device recovery merely from this public-browser success.
