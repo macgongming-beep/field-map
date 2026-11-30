@@ -1,7 +1,7 @@
 # Recipient building details only when consumed
 
 - Date: 2026-11-30
-- Status: demo candidate verified; production unchanged
+- Status: demo deployed and public checks passed; production unchanged
 - Follows: 0190 navigation wait audit, 0189 startup/map retention
 - No database schema or permission changes.
 
@@ -109,3 +109,22 @@ Remaining efficiency work: map scope discovery can repeat assignment reads befor
 the detail read; map return still waits for verification. Do not remove those checks
 without preserving revocations, shared assignments and save/cancel correctness.
 Production remains on its existing deployment until separate review/authorization.
+
+## Public demo verification
+
+- Code commit: `af402dc`.
+- Demo deployment: `dpl_8dno5gRR87yhJHR13nTvvvw1JuNC`.
+- Artifact SHA-256: `b1d93e831139277753a47da8811c7eb5ab6790c011ecd7d4f9f44bd9864c6875`.
+- Public index, service worker and all JavaScript assets: 23 files byte-matched to
+  the verified artifact. Both new flags are enabled in that artifact.
+- Production deployment remained `dpl_9ZnCWF1csVZzGARTjmAk5fCKXLEo`.
+- Public mobile/PC volunteer-preview sequence again issued zero building, unit,
+  boundary or visit-history requests. Calendar/My Service clicks measured roughly
+  0.3s mobile and 0.8s PC in this run. Total requests were 46/55; timings/background
+  request counts vary, so the local off/on table is not a guaranteed reduction.
+- Public actual-volunteer map showed 1 card / 16 units, background tiles and pins.
+  First map: 2 detail GETs; repeat: 0. Scope/other checks still made 30/29 total
+  requests and repeat verification took about 4.1s including settling. No page errors
+  or attempted blocked business writes in either public browser check.
+- Public checks were read-only; slow save/cancel used the pre-deployment integrated
+  candidate against the same demo DB as described above. Test fixtures are removed.
