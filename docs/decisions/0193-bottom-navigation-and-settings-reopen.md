@@ -2,7 +2,7 @@
 
 - Date: 2026-11-30
 - Scope: demo only; no database changes.
-- Status: candidate verified in browsers; physical iPhone PWA confirmation pending.
+- Status: demo deployed and browser verified; physical iPhone PWA confirmation pending.
 
 ## Reports and evidence
 
@@ -83,3 +83,20 @@ while assignment requests remain pending; authentication is not bypassed.
 Rollback: rebuild with `VITE_RECIPIENT_SETTINGS_READY_ENABLED=false` for the settings
 change. Revert the focused `.bottom-nav` CSS hunk for placement; no data rollback.
 Private request traces/screenshots: `backups/bottom-nav-20261130/` (not committed).
+
+## Published demo
+
+- Code `1d5cd81`; deployment `dpl_Bx1WFCL4vcDQ2Jn3jTX3hFtzLyry`.
+- Artifact `034bbff93d05c4653537eab8627358529fc2ee83d34bb71f4455ecc77a5f556c`.
+- Public HTML, worker, JS and CSS: all 30 files byte-match the tested artifact.
+- `VITE_RECIPIENT_SETTINGS_READY_ENABLED=true` only in the demo build. Existing
+  demo role-preview, Zone, assignment, detail-demand and map-reuse changes retained.
+- Public WebKit with 4 seconds extra delay on each calendar response: mobile
+  Settings visible at 2670 ms (first auth request only started at 1355 ms), desktop
+  at 1670 ms. Both displayed while calendar was still pending; its second response
+  finished at 11342 / 9827 ms respectively. Public code download and engine overhead
+  differ from the local-asset comparison; do not promise one-second physical starts.
+- Simulated focus after the two-minute cooldown: 23 existing recovery requests,
+  zero loading frames, both sizes. No page errors or blocked business writes.
+  This test dispatches the app's focus event; it is not physical iOS backgrounding.
+- Production remains `dpl_9ZnCWF1csVZzGARTjmAk5fCKXLEo`, unchanged.
