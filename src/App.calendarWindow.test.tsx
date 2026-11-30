@@ -8,11 +8,13 @@ import { CalendarReadContext } from './hooks/CalendarReadContext'
 import { RouteReadGate, TerritoryReadGate } from './hooks/RouteReadGate'
 import { routeSkipsTerritory } from './hooks/RouteReadContext'
 import { SupersededReadError } from './hooks/supersededRead'
+import { FullBuildingGate } from './components/FullBuildingGate'
 
 const state = vi.hoisted(() => ({
   ready: true, scope: '', sessionUser: undefined as string | undefined, role: '', mounts: 0, shellMounts: 0, noticeMounts: 0,
   mapRequest: undefined as { key: string; kind: string } | undefined, mapReady: true, mapError: false, retryMap: vi.fn(),
   storeRoute: undefined as { pathname: string; search: string } | undefined,
+  entry: null as null | { screenReady: boolean; detailsReady: boolean; error: boolean; request: () => void; retry: () => Promise<void> },
   moduleRequests: 0, moduleReady: 0, moduleReject: false, storeLoading: false, storeError: null as string | null, recipientBaseReady: false,
   buildingReady: true, buildingError: false, buildingScope: undefined as string | undefined, retryBuilding: vi.fn(async () => {}),
   auth: { user: { id: 1, name: 'Admin', role: 'admin' } as { id: number; name: string; role: string } | null, allUsers: [], loading: false },
@@ -39,7 +41,8 @@ vi.mock('./hooks/useStore', () => ({ useStore: (_enabled: boolean, role: string,
   state.buildingScope = buildingScope
   state.mapRequest = mapRequest
   state.storeRoute = route
-  return { loading: state.storeLoading, error: state.storeError, calendarScopeReady: state.ready, calendarReadError: false,
+  return { entryRead: state.entry, loading: state.storeLoading, error: state.storeError, calendarScopeReady: state.ready, calendarReadError: false,
+    fullBuildingReader: state.entry ? { ready: true, mapReady: true, error: false, request: () => {}, requestMap: () => {}, retry: async () => {} } : null,
     buildingScopeReady: state.buildingReady, buildingReadError: state.buildingError, retryBuildingRead: state.retryBuilding,
     personalMapRead: { ready: state.mapReady, error: state.mapError, retry: state.retryMap },
     recipientBaseReady: state.recipientBaseReady, refetchSlices: state.refetchSlices, syncCreatedUnits: state.syncCreatedUnits, deferBusinessRefresh: state.deferBusinessRefresh }
@@ -54,7 +57,7 @@ vi.mock('./components/MobileHome', () => ({ MobileHome: ({ onChangeViewMode }: {
   useState(() => { state.shellMounts++; return null })
   // Like the real calendar: territory consumers live inside the route.
   return <><button>navigation</button>
-    {['admin', 'leader', 'user'].map(view => <button key={view} onClick={() => onChangeViewMode?.(view)}>{`view:${view}`}</button>)}<RouteReadGate><CalendarConsumer /><TerritoryReadGate><div>territory detail</div></TerritoryReadGate></RouteReadGate></>
+    {['admin', 'leader', 'user'].map(view => <button key={view} onClick={() => onChangeViewMode?.(view)}>{`view:${view}`}</button>)}<RouteReadGate><CalendarConsumer /><TerritoryReadGate><div>territory detail</div></TerritoryReadGate>{state.entry && <FullBuildingGate><div>service tool</div></FullBuildingGate>}</RouteReadGate></>
 } }))
 vi.mock('./components/Login', () => ({ Login: () => <div>login screen</div> }))
 vi.mock('./components/DesktopApp', () => ({ DesktopApp: () => <div>desktop shell</div> }))
@@ -83,6 +86,7 @@ function CalendarConsumer() {
   </>
 }
 beforeEach(() => {
+  state.entry = null
   vi.stubEnv('VITE_SETTINGS_READ_DEMAND_ENABLED', 'false')
   state.deferBusinessRefresh.mockReset().mockReturnValue(false)
   vi.stubEnv('VITE_RECIPIENT_SETTINGS_READY_ENABLED', 'false')
@@ -614,4 +618,26 @@ test('a unit-created signal on settings is deferred before any direct read', asy
   state.unitCreated?.([42])
   expect(state.deferBusinessRefresh).toHaveBeenCalled()
   expect(state.syncCreatedUnits).not.toHaveBeenCalled()
+})
+
+test('entry screen survives pending tools but neither assignment details nor service tools expose partial data', async () => {
+  const request = vi.fn(), retry = vi.fn(async () => {})
+  state.entry = { screenReady: true, detailsReady: false, error: false, request, retry }
+  state.storeLoading = true
+  const view = render(<MemoryRouter initialEntries={['/calendar']}><App /></MemoryRouter>)
+  await screen.findByRole('button', { name: 'navigation' })
+  expect(screen.queryByText('territory detail')).not.toBeInTheDocument()
+  expect(screen.queryByText('service tool')).not.toBeInTheDocument()
+  expect(request).toHaveBeenCalled()
+  state.entry = { ...state.entry, error: true }
+  state.storeError = 'detail load failed'
+  view.rerender(<MemoryRouter initialEntries={['/calendar']}><App /></MemoryRouter>)
+  expect(screen.getByRole('button', { name: 'navigation' })).toBeInTheDocument()
+  fireEvent.click(screen.getAllByRole('button', { name: '다시 시도' })[0])
+  expect(retry).toHaveBeenCalled()
+  state.entry = { ...state.entry, detailsReady: true, error: false }
+  state.storeLoading = false; state.storeError = null
+  view.rerender(<MemoryRouter initialEntries={['/calendar']}><App /></MemoryRouter>)
+  expect(screen.getByText('territory detail')).toBeInTheDocument()
+  expect(screen.getByText('service tool')).toBeInTheDocument()
 })

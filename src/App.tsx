@@ -160,7 +160,7 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
     ? { scope: recipientBuildingScope(location.pathname, location.search, isDesktop), entry: `${location.key}:${location.pathname}:${location.search}` } : undefined
 
   const {
-    buildingScopeReady, territoryScopeReady, requestTerritory, buildingReadError, retryBuildingRead, buildingDetailReader, fullBuildingReader, serviceLabelSource, recipientBaseReady,
+    entryRead, buildingScopeReady, territoryScopeReady, requestTerritory, buildingReadError, retryBuildingRead, buildingDetailReader, fullBuildingReader, serviceLabelSource, recipientBaseReady,
     calendarScopeReady, calendarReadError, retryCalendarRead, invalidateCalendarCache, refreshCalendarParticipants, deferBusinessRefresh,
     personalMapRead, cards,
     buildings,
@@ -280,7 +280,23 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
     approveRestaurantRequest,
     rejectRestaurantRequest,
   } = useStore(storeEnabled, actualRole, recipientUser, calendarScope, user?.name,
-    buildingDemandForRoute(actualRole, location.pathname, location.search, isDesktop, mobileViewMode), personalMap, recipientBuildings, location)
+    buildingDemandForRoute(actualRole, location.pathname, location.search, isDesktop, mobileViewMode), personalMap, recipientBuildings,
+    { pathname: location.pathname, search: location.search, desktop: isDesktop })
+
+  const requestEntry = entryRead?.request
+  const requestTerritoryWithEntry = useCallback(() => {
+    requestEntry?.()
+    requestTerritory?.()
+  }, [requestEntry, requestTerritory])
+  const fullEntryReader = fullBuildingReader && entryRead ? {
+    ...fullBuildingReader,
+    ready: entryRead.detailsReady && fullBuildingReader.ready,
+    mapReady: entryRead.detailsReady && fullBuildingReader.mapReady,
+    error: entryRead.error || fullBuildingReader.error,
+    request: () => { requestEntry?.(); fullBuildingReader.request() },
+    requestMap: () => { requestEntry?.(); fullBuildingReader.requestMap() },
+    retry: entryRead.detailsReady ? fullBuildingReader.retry : entryRead.retry,
+  } : fullBuildingReader
 
   // Phase 2: 캘린더/배정 Realtime → calendar slice만 refetch
   // (useUserChats가 이 책임을 갖고 있었으나 전체 fetchAll 호출하던 증폭점 제거)
@@ -420,8 +436,8 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
   const independentSettings = settingsOnly || (recipientSettings && recipientSettingsReadyEnabled())
   const recipientEarlyRoute = Boolean(recipientUser) && (recipientSettings || (!isDesktop
     && (((location.pathname === '/' || location.pathname === '/territory') && !location.search) || location.pathname === '/calendar')))
-  const storeLoading = loading && !independentSettings && !(recipientBaseReady && recipientEarlyRoute)
-  const screenError = independentSettings ? null : error
+  const storeLoading = loading && !independentSettings && !entryRead?.screenReady && !(recipientBaseReady && recipientEarlyRoute)
+  const screenError = independentSettings || entryRead?.screenReady ? null : error
   // 무엇을 그릴지는 utils/appScreen 이 정한다 (순서가 미묘해 시험을 붙였다).
   const screen = chooseAppScreen({ user, authLoading, loading: recipientPreview ? false : storeLoading, error: recipientPreview ? null : screenError })
 
@@ -475,10 +491,10 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
   const needsBuildings = buildingScopeReady === false
   // The mobile month view renders from events alone. Territory data keeps loading;
   // its detail and assignment editors wait behind TerritoryReadGate instead.
-  const routeNeedsBuildings = needsBuildings && !settingsOnly && !routeSkipsTerritory(isDesktop, location.pathname) && !recipientEarlyRoute
+  const routeNeedsBuildings = needsBuildings && !settingsOnly && !entryRead?.screenReady && !routeSkipsTerritory(isDesktop, location.pathname) && !recipientEarlyRoute
   const needsCalendar = !settingsOnly && !recipientSettings && windowedCalendar && location.pathname !== '/calendar' && !homeCalendarDetail && !calendarScopeReady
   const needsPersonalMap = personalMapRead?.ready === false
-  const startupNeedsBuildings = !settingsOnly && (routeStartupReadyEnabled() ? routeNeedsBuildings : needsBuildings && !recipientEarlyRoute)
+  const startupNeedsBuildings = !settingsOnly && !entryRead?.screenReady && (routeStartupReadyEnabled() ? routeNeedsBuildings : needsBuildings && !recipientEarlyRoute)
   if (startup && startupNeedsBuildings) {
     return buildingReadError
       ? <div role="alert"><AppScreenReady onReady={onScreenReady} />{msg('자료를 불러오지 못했습니다.')}<button type="button" onClick={() => { void retryBuildingRead().catch(() => {}) }}>{msg('다시 시도')}</button></div>
@@ -523,7 +539,7 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
       >
         <ScopedCardContext.Provider value={recipientCardScopeEnabled(actualRole, Boolean(recipientUser))}>
         <BuildingDetailContext.Provider value={buildingDetailReader ?? null}>
-        <FullBuildingContext.Provider value={fullBuildingReader ?? null}>
+        <FullBuildingContext.Provider value={fullEntryReader ?? null}>
         <ServiceLabelContext.Provider value={serviceLabelSource}>
         <TerritoryRealtimeContext.Provider value={territoryRealtime}>
         <CalendarReadContext.Provider value={windowedCalendar ? {
@@ -536,10 +552,10 @@ function AppSession({ auth, recipientUser, startup, onScreenReady }: {
           retry: () => { if (routeNeedsBuildings) void retryBuildingRead().catch(() => {}); else if (needsPersonalMap) personalMapRead.retry(); else void retryCalendarRead().catch(() => {}) },
         }}>
         <TerritoryReadContext.Provider value={{
-          request: requestTerritory,
-          ready: territoryScopeReady ?? !needsBuildings,
-          error: !(territoryScopeReady ?? !needsBuildings) && buildingReadError,
-          retry: () => { void retryBuildingRead().catch(() => {}) },
+          request: requestEntry || requestTerritory ? requestTerritoryWithEntry : undefined,
+          ready: (entryRead?.detailsReady ?? true) && (territoryScopeReady ?? !needsBuildings),
+          error: entryRead?.error || (!(territoryScopeReady ?? !needsBuildings) && buildingReadError),
+          retry: () => { void (entryRead && !entryRead.detailsReady ? entryRead.retry() : retryBuildingRead()).catch(() => {}) },
         }}>
         {isDesktop ? (
           <DesktopApp

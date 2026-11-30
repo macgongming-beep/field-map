@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   reads: [] as string[], events: [] as Record<string, unknown>[], assignments: [] as Record<string, unknown>[],
   hold: null as Promise<void> | null, fail: '', discover: vi.fn(),
   settingsReplies: [] as Promise<{ data: { key: string; value: string }[]; error: null | Error }>[],
+  holds: {} as Record<string, Promise<void>>, rows: {} as Record<string, unknown[]>,
 }))
 vi.mock('../lib/recipientStore', async original => ({
   ...await original<typeof import('../lib/recipientStore')>(),
@@ -28,8 +29,8 @@ vi.mock('../lib/supabase', () => ({ supabase: {
       state.reads.push(table)
       if (table === 'app_settings' && state.settingsReplies.length) return state.settingsReplies.shift()!.then(resolve, reject)
       const data = table === 'calendar_events' ? [...state.events]
-        : table === 'event_card_assignments' ? [...state.assignments] : lookup ? [{ id: 1 }] : []
-      const hold = table === 'calendar_events' ? state.hold : null
+        : table === 'event_card_assignments' ? [...state.assignments] : lookup ? [{ id: 1 }] : state.rows[table] ?? []
+      const hold = state.holds[table] ?? (table === 'calendar_events' ? state.hold : null)
       await hold
       return Promise.resolve({ data, error: table === state.fail ? new Error('offline') : null }).then(resolve, reject)
     }
@@ -43,18 +44,21 @@ const event = (id: number, names: string[]) => ({
 })
 function useRouteStore(path: string, role: Role = 'user', enabled = true) {
   return useStore(enabled, role, role === 'user' ? 'Volunteer' : undefined, 'full', 'Volunteer',
-    undefined, undefined, { scope: 'none', entry: path }, { pathname: path, search: '' })
+    undefined, undefined, { scope: 'none', entry: path }, { pathname: path, search: '', desktop: false })
 }
 beforeEach(() => {
   vi.stubEnv('VITE_SETTINGS_READ_DEMAND_ENABLED', 'true')
+  vi.stubEnv('VITE_ENTRY_READ_DEMAND_ENABLED', 'false')
   vi.stubEnv('VITE_DEMO_MODE', 'false')
   vi.stubEnv('VITE_RECIPIENT_BUILDING_DEMAND_ENABLED', 'true')
   vi.stubEnv('VITE_RECIPIENT_CARD_SCOPE_ENABLED', 'true')
   vi.stubEnv('VITE_SCOPED_VISIT_HISTORY_ENABLED', 'true')
   vi.stubEnv('VITE_SHARED_READ_FRESHNESS_ENABLED', 'true')
+  vi.stubEnv('VITE_SHARED_READ_FAILURE_GUARD_ENABLED', 'true')
   state.reads = []; state.events = [event(1, ['Volunteer', 'Other team'])]; state.assignments = []
   state.hold = null; state.fail = ''; state.discover.mockReset().mockResolvedValue(undefined)
   state.settingsReplies = []
+  state.holds = {}; state.rows = {}
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.restoreAllMocks() })
@@ -243,4 +247,132 @@ test.each([false, true])('late settings response (failure=%s) cannot overwrite t
   await waitFor(() => expect(result.current.loading).toBe(false))
   expect(result.current.globalSettings.hide_participants_from_users).toBe('true')
   expect(result.current.error).toBeNull()
+})
+
+test.each<Role>(['user', 'leader', 'admin', 'developer'])('%s mobile calendar entry skips unused business slices until detail is requested', async role => {
+  vi.stubEnv('VITE_ENTRY_READ_DEMAND_ENABLED', 'true')
+  state.holds.return_visits = new Promise(() => {})
+  const { result } = renderHook(() => useRouteStore('/calendar', role))
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(result.current.entryRead?.screenReady).toBe(true)
+  expect(result.current.entryRead?.detailsReady).toBe(false)
+  expect(state.discover).not.toHaveBeenCalled()
+  expect(new Set(state.reads)).toEqual(new Set(['calendar_events', 'event_card_assignments', 'event_card_assignment_cards', 'app_settings', 'special_periods']))
+  expect(result.current.calendarEvents[0].applicants).toEqual(['Volunteer', 'Other team'])
+})
+
+test('calendar detail promotion waits for resources and preserves every team; cancellation during the wait wins', async () => {
+  vi.stubEnv('VITE_ENTRY_READ_DEMAND_ENABLED', 'true')
+  vi.stubEnv('VITE_CALENDAR_WINDOW_ENABLED', 'true')
+  state.assignments = [{ id: 1, event_id: 1, user_name: 'Volunteer', team_key: 'a', assigned_card_id: 10 },
+    { id: 2, event_id: 1, user_name: 'Other team', team_key: 'b', assigned_card_id: 20 }]
+  const { result } = renderHook(() => useRouteStore('/calendar', 'admin'))
+  await waitFor(() => expect(result.current.entryRead?.screenReady).toBe(true))
+  let release!: () => void
+  state.holds.event_restaurant_assignments = new Promise(resolve => { release = resolve })
+  act(() => result.current.entryRead!.request())
+  await waitFor(() => expect(state.reads).toContain('event_restaurant_assignments'))
+  expect(result.current.entryRead?.detailsReady).toBe(false)
+  expect(result.current.entryRead?.screenReady).toBe(true)
+  state.events = [event(1, ['Other team'])]; state.assignments = state.assignments.slice(1)
+  await act(async () => { await result.current.refetchSlices(['calendar'], { triggeredBy: 'mutation:calendar:participant-removal' }) })
+  await act(async () => release())
+  await waitFor(() => expect(result.current.entryRead?.detailsReady).toBe(true))
+  expect(result.current.calendarEvents[0].applicants).toEqual(['Other team'])
+  expect(result.current.calendarEvents[0].cardAssignments.map(row => row.assignedCardIds)).toEqual([[20]])
+})
+
+test('my-service entry starts independent reads before calendar/discovery finishes, but waits for all visible assignments', async () => {
+  vi.stubEnv('VITE_ENTRY_READ_DEMAND_ENABLED', 'true')
+  let release!: () => void
+  state.hold = new Promise(resolve => { release = resolve })
+  const { result } = renderHook(() => useRouteStore('/territory'))
+  await waitFor(() => expect(state.reads).toContain('event_restaurant_assignments'))
+  expect(state.reads).toContain('service_sessions')
+  expect(state.reads).toContain('return_visits')
+  expect(result.current.entryRead?.screenReady).toBe(false)
+  await act(async () => release())
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(result.current.entryRead?.screenReady).toBe(true)
+  for (const unused of ['special_periods', 'restaurant_requests', 'visit_histories', 'card_boundaries', 'buildings']) expect(state.reads).not.toContain(unused)
+})
+
+test.each(['event_restaurant_assignments', 'event_informal_assignments', 'service_sessions'])('a failed %s never makes an incomplete my-service entry ready', async table => {
+  vi.stubEnv('VITE_ENTRY_READ_DEMAND_ENABLED', 'true')
+  vi.stubEnv('VITE_ROUTE_STARTUP_READY_ENABLED', 'true')
+  vi.stubEnv('VITE_SHARED_READ_FAILURE_GUARD_ENABLED', 'true')
+  state.fail = table
+  const { result } = renderHook(() => useRouteStore('/territory'))
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(result.current.entryRead?.screenReady).toBe(false)
+  expect(result.current.entryRead?.detailsReady).toBe(false)
+  expect(result.current.error).toBeTruthy()
+})
+
+test('entry optimization is independent of settings optimization and never bootstraps cards from a month-only read', async () => {
+  vi.stubEnv('VITE_SETTINGS_READ_DEMAND_ENABLED', 'false')
+  vi.stubEnv('VITE_ENTRY_READ_DEMAND_ENABLED', 'true')
+  const { result } = renderHook(() => useRouteStore('/calendar'))
+  await waitFor(() => expect(result.current.entryRead?.screenReady).toBe(true))
+  expect(state.reads).not.toContain('cards')
+  expect(state.discover).not.toHaveBeenCalled()
+})
+
+test('failed detail promotion offers retry while retaining the month screen', async () => {
+  vi.stubEnv('VITE_ENTRY_READ_DEMAND_ENABLED', 'true')
+  vi.stubEnv('VITE_ROUTE_STARTUP_READY_ENABLED', 'true')
+  vi.stubEnv('VITE_SHARED_READ_FAILURE_GUARD_ENABLED', 'true')
+  const { result } = renderHook(() => useRouteStore('/calendar'))
+  await waitFor(() => expect(result.current.entryRead?.screenReady).toBe(true))
+  state.fail = 'event_restaurant_assignments'
+  act(() => result.current.entryRead!.request())
+  await waitFor(() => expect(result.current.entryRead?.error).toBe(true))
+  expect(result.current.entryRead?.screenReady).toBe(true)
+  expect(result.current.entryRead?.detailsReady).toBe(false)
+  state.fail = ''
+  await act(async () => result.current.entryRead!.retry())
+  expect(result.current.entryRead?.detailsReady).toBe(true)
+})
+
+test('leaving a partial calendar for zone waits for its complete snapshot, not the calendar readiness', async () => {
+  vi.stubEnv('VITE_ENTRY_READ_DEMAND_ENABLED', 'true')
+  const { result, rerender } = renderHook(({ path }) => useRouteStore(path), { initialProps: { path: '/calendar' } })
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  let release!: () => void
+  state.holds.return_visits = new Promise(resolve => { release = resolve })
+  rerender({ path: '/zone' })
+  expect(result.current.loading).toBe(true)
+  await waitFor(() => expect(state.reads).toContain('return_visits'))
+  await act(async () => release())
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(result.current.entryRead).toBeNull()
+})
+
+test('a partial startup finishing after logout does not expose the cancelled session', async () => {
+  vi.stubEnv('VITE_ENTRY_READ_DEMAND_ENABLED', 'true')
+  let release!: () => void
+  state.hold = new Promise(resolve => { release = resolve })
+  const { result, rerender } = renderHook(({ enabled }) => useRouteStore('/calendar', 'user', enabled), { initialProps: { enabled: true } })
+  await waitFor(() => expect(state.reads).toContain('calendar_events'))
+  rerender({ enabled: false })
+  const before = [...state.reads]
+  await act(async () => release())
+  expect(state.reads).toEqual(before)
+  expect(result.current.entryRead?.screenReady).toBe(false)
+  expect(result.current.calendarEvents).toEqual([])
+})
+
+test.each([false, true])('a late calendar entry (failure=%s) cannot replace a newer my-service readiness', async failure => {
+  vi.stubEnv('VITE_ENTRY_READ_DEMAND_ENABLED', 'true')
+  let release!: () => void
+  state.holds.special_periods = new Promise(resolve => { release = resolve })
+  const { result, rerender } = renderHook(({ path }) => useRouteStore(path), { initialProps: { path: '/calendar' } })
+  await waitFor(() => expect(state.reads).toContain('special_periods'))
+  rerender({ path: '/territory' })
+  await waitFor(() => expect(result.current.entryRead?.screenReady).toBe(true))
+  if (failure) state.fail = 'special_periods'
+  await act(async () => release())
+  expect(result.current.entryRead?.screenReady).toBe(true)
+  expect(result.current.error).toBeNull()
+  expect(result.current.loading).toBe(false)
 })
